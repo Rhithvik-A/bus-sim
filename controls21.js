@@ -23,7 +23,9 @@
   const TOP = [0, 4.6, 8.2, 12.3, 17, 23, 1 / 0], ACC = [0, 2.53, 2.22, 1.86, 1.6, 1.45, 1.35], RAT = [0, 430, 244, 163, 119, 88, 66];
   const REV = 1.7, REV_MAX = 5.6;
   // engine braking (m/s²) when off the gas in gear: low gears hold the bus back hardest
-  const EB = [0, 1.2, .9, .7, .55, .45, .36], EB_AUTO = [0, 1.2, .85, .6, .45];
+  const EB = [0, 1.7, 1.3, 1, .8, .65, .55], EB_AUTO = [0, 1.7, 1.25, .95, .75];
+  // manual only: with the clutch up, the wheels turning the engine slower than this stalls it
+  const STALL_RPM = 420;
 
   // replaces the game's gear/force block; a,r,i = distance to stop, lane offset, assist target speed
   window.C21phys = (n, e, t, a, r, i, s) => {
@@ -47,6 +49,10 @@
       } else if (sel < 0) { n.gear = 1; ratio = 430; eb = 1; drive = v < -REV_MAX ? 0 : -gas * REV }
       else n.gear = 1;
     }
+    // stalling (manual): clutch up in gear and the engine dragged below idle. Pulling away in 1st/2nd/R with some gas is allowed.
+    if (M === 'manual' && !n.stalled21 && ratio && cl < .35 && Math.abs(v) * ratio < STALL_RPM
+        && !(gas >= .3 && (C21.sg === 1 || C21.sg === 2 || C21.sg < 0))) stall(n);
+    if (n.stalled21) drive = 0, eb = 0;
     drive *= 1 - cl;
     const free = !ratio || cl > .5;
 
@@ -60,8 +66,8 @@
       n.guide && i < 16 && (h = Math.min(h, Math.max(-4.6, (i - v) * 4)));
     }
     n.braking = (v >= 0 ? h < -.65 : h > .65) || (v === 0 && brk > .1);
-    n.rpm = s(n.rpm, Math.min(3900, free ? 710 + gas * 2400 : Math.max(710 + (drive ? 260 : 0), Math.abs(v) * ratio)), 7);
-    n.acc = s(n.acc, h, n.braking ? 9 : 5);
+    n.rpm = n.stalled21 ? s(n.rpm, 0, 6) : s(n.rpm, Math.min(3900, free ? 710 + gas * 2400 : Math.max(710 + (drive ? 260 : 0), Math.abs(v) * ratio)), 7);
+    n.acc = s(n.acc, h, n.braking ? 9 : 8); // quicker throttle response than the original 5
     let nv = v + n.acc * t;
     // resistance and brakes stop the bus, they never push it the other way
     if ((v > 0 && nv < 0 && drive >= 0) || (v < 0 && nv > 0 && drive <= 0) || (v === 0 && Math.sign(nv) !== Math.sign(drive))) nv = 0, n.acc = 0;
@@ -70,7 +76,8 @@
 
   // merge the game's boolean inputs with analog pedals and steering
   window.C21in = (H, bus, world) => {
-    C21.bus = bus; C21.world = world;
+    if (C21.bus !== bus) { C21.bus = bus; paint() }
+    C21.world = world;
     const now = performance.now(), dt = Math.min(.1, (now - (C21.t || now)) / 1000); C21.t = now;
     const o = Object.assign({}, H), S = C21.s;
     o.gas = H.gas ? C21.an.gas ?? 1 : 0;
@@ -148,16 +155,27 @@
     if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(140);
   }
 
-  function scrapeVoice() { // looping metal-on-concrete grind, volume set from speed while touching the kerb
+  // kerb scratch: a 2 s loop of random gritty grains (metal dragging on rough concrete), pitched up with speed
+  function scratchBuffer(a) {
+    const sr = a.sampleRate, b = a.createBuffer(1, sr * 2, sr), d = b.getChannelData(0);
+    for (let i = 0; i < d.length;) {
+      const len = (sr * (.003 + Math.random() * .022)) | 0, amp = .25 + Math.random() * .75;
+      const w = 2 * Math.PI * (1600 + Math.random() * 4200) / sr; // each grain rings at its own metal pitch
+      for (let k = 0; k < len && i < d.length; k++, i++)
+        d[i] = amp * Math.sin(Math.PI * k / len) * ((Math.random() * 2 - 1) * .75 + .25 * Math.sin(w * k));
+      i += (sr * Math.random() * .01) | 0; // tiny gaps make it chatter instead of hiss
+    }
+    return b;
+  }
+  let scratchSrc = null;
+  function scrapeVoice() {
     const a = audio(); if (!a) return null;
     if (scrape) return scrape;
-    const src = a.createBufferSource(); src.buffer = noise; src.loop = true;
-    const b1 = a.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 2900; b1.Q.value = 9;
-    const b2 = a.createBiquadFilter(); b2.type = 'bandpass'; b2.frequency.value = 5300; b2.Q.value = 12;
-    const lfo = a.createOscillator(), lg = a.createGain(); lfo.frequency.value = 7; lg.gain.value = 600; // squeal wobble
-    lfo.connect(lg).connect(b1.frequency); lfo.start();
+    const src = scratchSrc = a.createBufferSource(); src.buffer = scratchBuffer(a); src.loop = true;
+    const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 900;
+    const pk = a.createBiquadFilter(); pk.type = 'peaking'; pk.frequency.value = 3400; pk.Q.value = 1.4; pk.gain.value = 7;
     const g = a.createGain(); g.gain.value = 0;
-    src.connect(b1).connect(g); src.connect(b2).connect(g); g.connect(a.destination); src.start();
+    src.connect(hp).connect(pk).connect(g).connect(a.destination); src.start();
     return scrape = g;
   }
   let kerbAt = 0;
@@ -172,7 +190,8 @@
     const on = performance.now() - kerbAt < 300 && C21.kerbV > .4 && !muted();
     if (!on && !scrape) return;
     const g = scrapeVoice(); if (!g) return;
-    g.gain.setTargetAtTime(on ? clamp(C21.kerbV / 7, .15, .7) : 0, ac.currentTime, on ? .03 : .08);
+    g.gain.setTargetAtTime(on ? clamp(C21.kerbV / 6, .2, .85) : 0, ac.currentTime, on ? .03 : .08);
+    if (on) scratchSrc.playbackRate.setTargetAtTime(.75 + Math.min(.6, C21.kerbV / 20), ac.currentTime, .1);
   }, 50);
 
   // at most one counted collision (and one crash sound) every 5 s
@@ -193,6 +212,35 @@
   const slow = () => !C21.bus || Math.abs(C21.bus.v) < 1;
   const shifted = () => { if (C21.bus) C21.bus.shift = .31 };
 
+  function stall(n) {
+    n.stalled21 = true;
+    toast('Engine stalled · press the clutch, then START');
+    thud(); paint();
+  }
+  function restart() {
+    const n = C21.bus;
+    if (!n?.stalled21 || C21.starting) return;
+    if (C21.sg !== 0 && (C21.an.clutch || 0) < .5) return toast('Press the clutch or pick N to start');
+    C21.starting = true; starter();
+    setTimeout(() => { C21.starting = false; n.stalled21 = false; n.rpm = 710; paint() }, 750);
+  }
+  function thud() { // engine dying
+    const a = audio(); if (!a || muted()) return;
+    const t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+    o.frequency.setValueAtTime(60, t); o.frequency.exponentialRampToValueAtTime(22, t + .5);
+    g.gain.setValueAtTime(.7, t); g.gain.exponentialRampToValueAtTime(.001, t + .55);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + .55);
+  }
+  function starter() { // starter motor cranking ~14 times a second
+    const a = audio(); if (!a || muted()) return;
+    const t = a.currentTime, src = a.createBufferSource(); src.buffer = noise;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
+    const g = a.createGain(); g.gain.value = 0;
+    for (let k = 0; k < 10; k++) { const s0 = t + k * .07; g.gain.setValueAtTime(.8, s0); g.gain.setTargetAtTime(.05, s0 + .01, .02) }
+    g.gain.setTargetAtTime(0, t + .7, .03);
+    src.connect(lp).connect(g).connect(a.destination); src.start(t); src.stop(t + .8);
+  }
+
   function setGear(g) { // semi-auto / manual: -1 = R, 0 = N, 1..6
     if (g === C21.sg) return;
     if (C21.s.gears === 'manual' && g !== 0 && (C21.an.clutch || 0) < .5) return toast('Press the clutch to shift');
@@ -211,6 +259,7 @@
     const S = C21.s, drive = document.getElementById('drive'); if (!drive) return;
     for (const c of [...drive.classList]) if (/^(st|gb|pd)21-/.test(c)) drive.classList.remove(c);
     drive.classList.add('st21-' + S.steer, 'gb21-' + S.gears, 'pd21-' + S.pedals);
+    drive.classList.toggle('stalled21', !!C21.bus?.stalled21);
     document.querySelectorAll('#ctl21 .seg21').forEach(seg => seg.querySelectorAll('button').forEach(b => {
       b.setAttribute('aria-pressed', S[seg.dataset.k] === b.dataset.v);
       if (seg.dataset.k === 'steer') b.disabled = S.gears === 'manual';
@@ -228,6 +277,7 @@
       if (v === 'manual') { S.prevSteer = S.steer; S.steer = 'tilt'; askTilt() }
       else if (S.gears === 'manual') S.steer = S.prevSteer || 'arrows';
       C21.sg = 0; C21.dir = 'D';
+      if (C21.bus) C21.bus.stalled21 = false;
     }
     if (k === 'steer' && v === 'tilt') askTilt();
     S[k] = v; save(); paint();
@@ -269,10 +319,10 @@
     el.addEventListener('lostpointercapture', up); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   }
 
-  // slider pedals: amount = how high on the pedal the finger is; the top ~40% is already full power
+  // slider pedals: amount = how high on the pedal the finger is; anywhere above the bottom third is full
   function pedalInput(el, name) {
     let r = null, last = -1;
-    const val = ev => clamp((1 - (ev.clientY - r.top) / r.height - .08) / .5, .12, 1);
+    const val = ev => clamp((1 - (ev.clientY - r.top) / r.height - .03) / .3, .12, 1); // bottom third ramps up, the rest is floored
     const upd = ev => {
       if (!(ev.buttons || ev.pointerType === 'touch')) return;
       if (ev.type === 'pointerdown' || !r) r = el.getBoundingClientRect();
@@ -327,7 +377,9 @@
       else if (b.dataset.s) setGear(clamp(C21.sg + +b.dataset.s, -1, 6));
       else if (b.dataset.g) setGear(+b.dataset.g);
     });
-    drive.append(wheel, clutch, gears, h('div', { id: 'toast21', hidden: true }));
+    const startBtn = h('button', { id: 'start21', type: 'button', ariaLabel: 'Engine start' }, '<b>ENGINE</b>START');
+    startBtn.addEventListener('pointerdown', ev => { ev.stopPropagation(); ev.preventDefault(); restart() });
+    drive.append(wheel, clutch, gears, startBtn, h('div', { id: 'toast21', hidden: true }));
     wheelInput(wheel); clutchInput(clutch); pedalInput(gas, 'gas'); pedalInput(brake, 'brake');
     paint();
   }

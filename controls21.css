@@ -57,3 +57,10 @@
  #ctl21{grid-template-columns:1fr 1fr;column-gap:16px}
  #ctl21>strong,#ctl21 .wide21{grid-column:1/-1}
 }
+
+/* ENGINE START button: shows above the gear panel only while the engine is stalled */
+#start21{display:none;position:absolute;right:calc(var(--r) + 2*var(--pw21) + 20px);bottom:calc(var(--b) + var(--gb21)*2.6 + 34px);width:calc(var(--gb21)*1.25);height:calc(var(--gb21)*1.25);min-height:0;padding:0;border-radius:50%;
+  background:#0b0f14;border:3px solid #ff5a4d;color:#fff;font:800 calc(var(--gb21)*.2)/1.1 system-ui;place-items:center;align-content:center;pointer-events:auto;touch-action:none;box-shadow:0 0 0 4px #ff5a4d44;animation:pulse21 1s infinite alternate}
+#start21 b{display:block;font-size:.85em;color:#ffb12c}
+#drive.stalled21 #start21{display:grid}
+@keyframes pulse21{to{box-shadow:0 0 0 10px #ff5a4d11}}

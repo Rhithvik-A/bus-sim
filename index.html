@@ -5173,7 +5173,7 @@ function F(D){mobile9=D.mobile;R=D.interval;h.userData.reduced9=D.mobile?4:2;
  const gate=gain(clack);imp.connect(gate.gain);noise.connect(resonance(gate,1420,.92,1));noise.start();
  const depth=ctx.createGain();depth.gain.value=.004;imp.connect(depth);
  return {depth,update(bus,load,now){
-  const idle=Math.max(0,1-bus.v/3),shift=bus.shift>.12?.51:1;
+  const idle=Math.max(0,1-bus.v/3),shift=(bus.stalled21?0:1)*(bus.shift>.12?.51:1);
   const rpm=Math.max(650,bus.rpm||710)*(1+(.003+.008*idle)*Math.sin(18*now)+.003*Math.sin(31*now));
   const rev=rpm/60;
   motor.playbackRate.setTargetAtTime(Math.min(2.12,.79*Math.pow(rpm/710,.85)),now,.045);
@@ -5183,7 +5183,7 @@ function F(D){mobile9=D.mobile;R=D.interval;h.userData.reduced9=D.mobile?4:2;
   gear.setTargetAtTime(105+bus.v*31,now,.06);
   exhaust.gain.setTargetAtTime((.21+.21*load)*shift,now,.045);
   block.gain.setTargetAtTime((.15+.24*load+.03*idle)*shift,now,.035);
-  clack.gain.setTargetAtTime(.075+.085*load+.052*idle,now,.055);
+  clack.gain.setTargetAtTime(bus.stalled21?0:.075+.085*load+.052*idle,now,.055);
   rumble.gain.setTargetAtTime((.057+.047*load)*shift,now,.037);
   trans.gain.setTargetAtTime(Math.min(1,bus.v/5)*(.004+.009*load)*shift,now,.08);
  }}
