@@ -1,37 +1,50 @@
 // 21G control add-on: steering types, sensitivity, slider pedals, 3 gearboxes, no speed cap.
 // Hooked into the game by build21.py (C21phys, C21in, C21lbl).
 (() => {
-  const DEF = { steer: 'arrows', sens: 1, pedals: 'buttons', gears: 'auto', prevSteer: 'arrows' };
+  const phone = matchMedia('(pointer:coarse)').matches;
+  const DEF = { steer: 'arrows', sens: 1, pedals: 'buttons', gears: 'auto', prevSteer: 'arrows', turn: 'off', gfx: phone ? 'low' : 'normal' };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('c21') || '{}') } catch {}
   const C21 = window.C21 = { s: { ...DEF, ...saved }, an: {}, dir: 'D', sg: 0, tilt: 0, wheel: 0, ramp: 0, t: 0, bus: null };
   const save = () => { try { localStorage.setItem('c21', JSON.stringify(C21.s)) } catch {} };
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
+  // trims the game's own quality preset: fewer pixels, shorter draw distance, cheaper mirrors
+  window.C21q = q => {
+    const g = C21.s.gfx;
+    if (g === 'normal') return q;
+    const lo = g === 'low', k = lo ? .8 : .62;
+    return { ...q, ratio: 1, pixels: Math.min(q.pixels, lo ? 7e5 : 42e4),
+      range: q.range * k, detail: q.detail * k, props: q.props * (lo ? .75 : .55), foliage: q.foliage * (lo ? .7 : .5),
+      mirror: Math.min(q.mirror, lo ? 192 : 128), interval: Math.max(q.interval, lo ? 180 : 300) };
+  };
+
   // 6-speed box for semi-auto and manual (m/s top per gear, drive accel, rpm per m/s)
   const TOP = [0, 4.6, 8.2, 12.3, 17, 23, 1 / 0], ACC = [0, 2.53, 2.22, 1.86, 1.6, 1.45, 1.35], RAT = [0, 430, 244, 163, 119, 88, 66];
   const REV = 1.7, REV_MAX = 5.6;
+  // engine braking (m/s²) when off the gas in gear: low gears hold the bus back hardest
+  const EB = [0, 1.2, .9, .7, .55, .45, .36], EB_AUTO = [0, 1.2, .85, .6, .45];
 
   // replaces the game's gear/force block; a,r,i = distance to stop, lane offset, assist target speed
   window.C21phys = (n, e, t, a, r, i, s) => {
     const M = C21.s.gears, gas = +e.gas || 0, brk = +e.brake || 0, cl = M === 'manual' ? +e.clutch || 0 : 0;
     const v = n.v;
-    let drive = 0, ratio = 0;
+    let drive = 0, ratio = 0, eb = 0;
     if (M === 'auto' && C21.dir === 'D') {
       const x = [0, 4.6, 8.2, 12.3, 1 / 0], k = [0, 0, 3.45, 6.7, 10.55];
       n.gear = clamp(n.gear | 0, 1, 4);
       !n.shift && (v > x[n.gear] || v < k[n.gear]) && (n.gear += v > x[n.gear] ? 1 : -1, n.shift = .31);
-      ratio = [0, 430, 244, 163, 119][n.gear];
+      ratio = [0, 430, 244, 163, 119][n.gear]; eb = EB_AUTO[n.gear];
       drive = gas * (v < -.05 ? 2.53 : [0, 2.53, 2.22, 1.86, 1.38][n.gear] * (n.shift > 0 ? .28 : 1));
     } else {
       const sel = M === 'auto' ? (C21.dir === 'R' ? -1 : 0) : C21.sg;
       if (sel > 0) {
-        n.gear = sel; ratio = RAT[sel];
+        n.gear = sel; ratio = RAT[sel]; eb = EB[sel];
         let p = ACC[sel];
         if (v > TOP[sel]) p = 0; // rev limiter
         else if (v < TOP[sel - 1] * .45) p *= .35; // lugging in too high a gear
         drive = gas * (v < -.05 ? ACC[1] : p) * (n.shift > 0 ? .28 : 1);
-      } else if (sel < 0) { n.gear = 1; ratio = 430; drive = v < -REV_MAX ? 0 : -gas * REV }
+      } else if (sel < 0) { n.gear = 1; ratio = 430; eb = 1; drive = v < -REV_MAX ? 0 : -gas * REV }
       else n.gear = 1;
     }
     drive *= 1 - cl;
@@ -41,6 +54,7 @@
     let h;
     if (v !== 0) h = (drive - sv * drag) * (1 - brk) - sv * 4.45 * brk;
     else h = Math.sign(drive) * Math.max(0, Math.abs(drive) - .16 - 4.45 * brk);
+    if (!free && gas < .05 && v !== 0) h -= sv * eb * Math.min(1, Math.abs(v) / 2) * (1 - brk);
     if (v >= 0) { // original driving-assist behaviour, forward only
       if (n.guide && a >= -1 && Math.abs(r + 5.35) < 2) { const I = Math.sqrt(4.1 * Math.max(0, a - 1.4)); h = Math.min(h, Math.max(-3.65, (I - v) * 3.3)) }
       n.guide && i < 16 && (h = Math.min(h, Math.max(-4.6, (i - v) * 4)));
@@ -63,7 +77,7 @@
     o.brake = H.brake ? C21.an.brake ?? 1 : 0;
     o.clutch = C21.an.clutch || 0;
     const key = (H.right ? 1 : 0) - (H.left ? 1 : 0);
-    if (key) C21.ramp = clamp(C21.ramp + Math.sign(key - C21.ramp) * Math.min(Math.abs(key - C21.ramp), dt * 2.2 * S.sens), -1, 1);
+    if (key) C21.ramp = clamp(C21.ramp + Math.sign(key - C21.ramp) * Math.min(Math.abs(key - C21.ramp), dt * 6 * S.sens), -1, 1);
     else C21.ramp = 0;
     o.axis = key ? C21.ramp : S.steer === 'tilt' ? C21.tilt : S.steer === 'wheel' ? C21.wheel : 0;
     return o;
@@ -72,6 +86,101 @@
   window.C21lbl = l => {
     if (C21.s.gears === 'auto') return l.hold ? 'N' : C21.dir === 'D' ? 'D' + l.gear : C21.dir;
     return C21.sg < 0 ? 'R' : C21.sg ? String(C21.sg) : 'N';
+  };
+
+  // ---------- road bends ----------
+  // The game stores heading relative to the road, so bends steer the bus by themselves.
+  // Cancelling the road's own turn keeps the bus's real heading: you steer through bends.
+  window.C21turn = (n, t, U) => {
+    if (!U || C21.s.turn === 'on' || !n.v) return 0;
+    let d = U(n.s + 1, -5.35, 0).yaw - U(n.s - 1, -5.35, 0).yaw;
+    if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI;
+    return -(d / 2) * Math.cos(n.yaw) * n.v * t;
+  };
+
+  window.C21lock = v => (C21.s.turn === 'on' ? .53 : .62) / (1 + .016 * v * v);
+
+  // ---------- number plates ----------
+  // shrink to a few pixels and stretch back: unreadable, still looks like a plate
+  window.C21blur = cv => {
+    const w = cv.width, h = cv.height, sm = document.createElement('canvas');
+    sm.width = 16; sm.height = Math.max(3, Math.round(16 * h / w)); // ~1 pixel per character: unreadable at any texture size
+    sm.getContext('2d').drawImage(cv, 0, 0, sm.width, sm.height);
+    const c = cv.getContext('2d'); c.imageSmoothingEnabled = true; c.drawImage(sm, 0, 0, w, h);
+  };
+  window.C21blurMesh = m => {
+    const map = m?.material?.map;
+    if (map?.image?.getContext) { C21blur(map.image); map.needsUpdate = true }
+    return m;
+  };
+
+  // ---------- sounds ----------
+  let ac = null, scrape = null, noise = null;
+  const muted = () => document.getElementById('sound')?.textContent === 'Sound'; // the game's mute button reads "Sound" while muted
+  function audio() {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+      ac = new AC();
+      noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+      const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === 'suspended') ac.resume();
+    return ac;
+  }
+  for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, audio, { capture: true, passive: true }); // browsers only allow audio after a tap
+
+  function crashSound(power) {
+    const a = audio(); if (!a || muted()) return;
+    const t = a.currentTime, out = a.createGain(); out.gain.value = .35 + .65 * power; out.connect(a.destination);
+    const src = a.createBufferSource(); src.buffer = noise; // crunch
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(2400, t); lp.frequency.exponentialRampToValueAtTime(300, t + .5);
+    const g = a.createGain(); g.gain.setValueAtTime(1, t); g.gain.exponentialRampToValueAtTime(.001, t + .6);
+    src.connect(lp).connect(g).connect(out); src.start(t); src.stop(t + .6);
+    const o = a.createOscillator(), og = a.createGain(); // body thump
+    o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(40, t + .3);
+    og.gain.setValueAtTime(.9, t); og.gain.exponentialRampToValueAtTime(.001, t + .35);
+    o.connect(og).connect(out); o.start(t); o.stop(t + .35);
+    for (const f of [317, 491, 733]) { // metal panel ring
+      const m = a.createOscillator(), mg = a.createGain(); m.type = 'triangle'; m.frequency.value = f;
+      mg.gain.setValueAtTime(.12, t); mg.gain.exponentialRampToValueAtTime(.001, t + .45);
+      m.connect(mg).connect(out); m.start(t); m.stop(t + .45);
+    }
+    if (navigator.userActivation?.hasBeenActive) navigator.vibrate?.(140);
+  }
+
+  function scrapeVoice() { // looping metal-on-concrete grind, volume set from speed while touching the kerb
+    const a = audio(); if (!a) return null;
+    if (scrape) return scrape;
+    const src = a.createBufferSource(); src.buffer = noise; src.loop = true;
+    const b1 = a.createBiquadFilter(); b1.type = 'bandpass'; b1.frequency.value = 2900; b1.Q.value = 9;
+    const b2 = a.createBiquadFilter(); b2.type = 'bandpass'; b2.frequency.value = 5300; b2.Q.value = 12;
+    const lfo = a.createOscillator(), lg = a.createGain(); lfo.frequency.value = 7; lg.gain.value = 600; // squeal wobble
+    lfo.connect(lg).connect(b1.frequency); lfo.start();
+    const g = a.createGain(); g.gain.value = 0;
+    src.connect(b1).connect(g); src.connect(b2).connect(g); g.connect(a.destination); src.start();
+    return scrape = g;
+  }
+  let kerbAt = 0;
+  // touching the road edge: make the scrape sound; only if heading into the edge, halve the angle so the bus slides along it
+  window.C21kerb = (n, road, side) => {
+    kerbAt = performance.now(); C21.kerbV = Math.abs(n.v);
+    let rel = n.yaw - road;
+    if (side * Math.sign(rel) * Math.sign(n.v) > 0) rel *= .5;
+    return road + clamp(rel, -.45, .45); // past ~.49 rad the bus no longer fits between the edges
+  };
+  setInterval(() => {
+    const on = performance.now() - kerbAt < 300 && C21.kerbV > .4 && !muted();
+    if (!on && !scrape) return;
+    const g = scrapeVoice(); if (!g) return;
+    g.gain.setTargetAtTime(on ? clamp(C21.kerbV / 7, .15, .7) : 0, ac.currentTime, on ? .03 : .08);
+  }, 50);
+
+  // at most one counted collision (and one crash sound) every 5 s
+  let lastCrash = -1e9;
+  window.C21crash = (w, n) => {
+    if (w.time >= lastCrash && w.time - lastCrash < 5) return false; // clock restarts on a new drive
+    lastCrash = w.time; crashSound(clamp(Math.abs(n.v) / 8, 0, 1));
+    return true;
   };
 
   // ---------- UI ----------
@@ -122,6 +231,7 @@
     }
     if (k === 'steer' && v === 'tilt') askTilt();
     S[k] = v; save(); paint();
+    if (k === 'gfx') window.C21reQ?.();
   }
 
   function askTilt() { // iOS needs a user gesture to grant motion access
@@ -140,33 +250,39 @@
 <circle cx="50" cy="54" r="15" fill="#3a404a" stroke="#22262c" stroke-width="2"/><rect x="47" y="5" width="6" height="8" rx="2" fill="#ffb12c"/></svg>`;
 
   function wheelInput(el) {
-    let id = null, last = 0, rot = 0;
-    const angle = ev => { const r = el.getBoundingClientRect(); return Math.atan2(ev.clientY - r.top - r.height / 2, ev.clientX - r.left - r.width / 2) * 180 / Math.PI };
+    let id = null, last = 0, rot = 0, r = null, springing = false;
+    const angle = ev => Math.atan2(ev.clientY - r.top - r.height / 2, ev.clientX - r.left - r.width / 2) * 180 / Math.PI;
     const max = () => 180 / C21.s.sens;
     const show = () => { el.firstChild.style.transform = `rotate(${rot}deg)`; C21.wheel = clamp(rot / max(), -1, 1) };
-    el.addEventListener('pointerdown', ev => { ev.stopPropagation(); ev.preventDefault(); id = ev.pointerId; last = angle(ev); try { el.setPointerCapture(id) } catch {} });
+    const spring = () => {
+      if (id !== null || !rot) return springing = false;
+      rot = Math.abs(rot) < 1 ? 0 : rot * .82; show(); requestAnimationFrame(spring);
+    };
+    el.addEventListener('pointerdown', ev => { ev.stopPropagation(); ev.preventDefault(); id = ev.pointerId; r = el.getBoundingClientRect(); last = angle(ev); try { el.setPointerCapture(id) } catch {} });
     el.addEventListener('pointermove', ev => {
       if (ev.pointerId !== id) return;
       const a = angle(ev); let d = a - last; last = a;
       if (d > 180) d -= 360; if (d < -180) d += 360;
       rot = clamp(rot + d, -max(), max()); show();
     });
-    const up = ev => { if (ev.pointerId === id) id = null };
+    const up = ev => { if (ev.pointerId !== id) return; id = null; if (!springing) springing = true, requestAnimationFrame(spring) };
     el.addEventListener('lostpointercapture', up); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-    (function spring() { if (id === null && rot) { rot = Math.abs(rot) < 1 ? 0 : rot * .82; show() } requestAnimationFrame(spring) })();
   }
 
-  // slider pedals: amount = how high on the pedal the finger is (bottom = light, top = full)
+  // slider pedals: amount = how high on the pedal the finger is; the top ~40% is already full power
   function pedalInput(el, name) {
-    const val = ev => { const r = el.getBoundingClientRect(); return clamp(1 - (ev.clientY - r.top) / r.height, .1, 1) };
+    let r = null, last = -1;
+    const val = ev => clamp((1 - (ev.clientY - r.top) / r.height - .08) / .5, .12, 1);
     const upd = ev => {
       if (!(ev.buttons || ev.pointerType === 'touch')) return;
+      if (ev.type === 'pointerdown' || !r) r = el.getBoundingClientRect();
       const v = C21.s.pedals === 'slider' ? val(ev) : 1;
-      C21.an[name] = v; el.style.setProperty('--amt', v);
+      C21.an[name] = v;
+      if (Math.abs(v - last) > .02) last = v, el.style.setProperty('--amt', v); // skip style churn on tiny moves
     };
     el.addEventListener('pointerdown', upd);
     el.addEventListener('pointermove', upd);
-    const clr = () => { delete C21.an[name]; el.style.setProperty('--amt', 0) };
+    const clr = () => { delete C21.an[name]; last = -1; el.style.setProperty('--amt', 0) };
     el.addEventListener('lostpointercapture', clr); el.addEventListener('pointerup', clr); el.addEventListener('pointercancel', clr);
   }
 
@@ -185,11 +301,13 @@
     const seg = (k, opts) => `<div class="seg21" data-k="${k}">${opts.map(([v, l]) => `<button type=button data-v="${v}">${l}</button>`).join('')}</div>`;
     const panel = h('div', { id: 'ctl21' },
       `<strong>Controls</strong>
-      <span class=lbl21>Steering</span>${seg('steer', [['arrows', 'Arrows'], ['tilt', 'Tilt'], ['wheel', 'Wheel']])}
-      <label class=lbl21>Steering sensitivity <input type=range min=.3 max=2 step=.1><output></output></label>
-      <span class=lbl21>Pedals</span>${seg('pedals', [['buttons', 'Tap'], ['slider', 'Slider']])}
-      <span class=lbl21>Gearbox</span>${seg('gears', [['auto', 'Auto D/N/R'], ['semi', 'Semi-auto'], ['manual', 'Manual']])}
-      <p id=note21 hidden>⚠ Manual gearbox switches steering to <b>tilt</b>: the clutch takes the left side of the screen.</p>`);
+      <div class=grp21><span class=lbl21>Steering</span>${seg('steer', [['arrows', 'Arrows'], ['tilt', 'Tilt'], ['wheel', 'Wheel']])}</div>
+      <div class=grp21><label class=lbl21>Steering sensitivity <input type=range min=.3 max=2 step=.1><output></output></label></div>
+      <div class=grp21><span class=lbl21>Turn assist (bus follows bends)</span>${seg('turn', [['off', 'Off'], ['on', 'On']])}</div>
+      <div class=grp21><span class=lbl21>Pedals</span>${seg('pedals', [['buttons', 'Tap'], ['slider', 'Slider']])}</div>
+      <div class=grp21><span class=lbl21>Graphics (lower = smoother)</span>${seg('gfx', [['normal', 'Normal'], ['low', 'Low'], ['vlow', 'Very low']])}</div>
+      <div class="grp21 wide21"><span class=lbl21>Gearbox</span>${seg('gears', [['auto', 'Auto D/N/R'], ['semi', 'Semi-auto'], ['manual', 'Manual']])}
+      <p id=note21 hidden>⚠ Manual gearbox switches steering to <b>tilt</b>: the clutch takes the left side of the screen.</p></div>`);
     settings.insertBefore(panel, document.getElementById('actions'));
     panel.addEventListener('click', ev => { const b = ev.target.closest('.seg21 button'); if (b) set(b.parentNode.dataset.k, b.dataset.v) });
     panel.querySelector('input').addEventListener('input', ev => { C21.s.sens = +ev.target.value; save(); paint() });
