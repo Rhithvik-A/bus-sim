@@ -1,0 +1,49 @@
+/* sizes taken from the reference screenshots: pedals ~7vw x 29vh, wheel ~37vh, round buttons ~9vh */
+:root{--pw21:clamp(58px,7vw,110px);--phh21:clamp(96px,min(29vh,40vw),230px);--gb21:clamp(40px,9vh,66px);--wh21:clamp(130px,37vh,290px)}
+
+/* settings panel */
+#ctl21{display:grid;gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid #ffffff25;font:600 13px system-ui}
+#ctl21 strong{font-size:16px!important}
+.lbl21{color:#cddce7;display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 8px}
+.lbl21 input{grid-column:1/-1;grid-row:2;width:100%;accent-color:#ffb12c;height:30px;margin:0;touch-action:none}
+.lbl21 output{color:#ffcb71}
+.seg21{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:6px}
+#settings .seg21 button{min-height:38px;font-size:13px}
+#settings .seg21 button[aria-pressed=true]{background:#ffb12c;color:#131c27}
+#settings .seg21 button:disabled{opacity:.4}
+#note21{margin:2px 0 0;max-width:none;font-size:12px;color:#ffcb71;line-height:1.35}
+
+/* bigger pedals */
+#drive .controls #gas,#drive .controls #brake,#clutch21{width:var(--pw21);height:var(--phh21);border-radius:14px;position:relative;overflow:hidden}
+#drive .controls #gas img,#drive .controls #brake img,#clutch21 img{width:100%;height:100%;object-fit:contain}
+#drive.pd21-slider #gas::after,#drive.pd21-slider #brake::after,#drive.pd21-slider #clutch21::after{content:"";position:absolute;left:0;right:0;bottom:0;height:calc(var(--amt,0)*100%);background:#ffffff38;pointer-events:none}
+#tools,#switches{bottom:calc(var(--b) + var(--phh21) + 8px)!important}
+#drive.st21-wheel #switches{bottom:calc(var(--b) + var(--wh21) + 8px)!important}
+
+/* steering: arrows only in arrow mode */
+#drive:not(.st21-arrows) #left,#drive:not(.st21-arrows) #right{display:none!important}
+#wheel21{position:absolute;left:var(--l);bottom:var(--b);width:var(--wh21);height:var(--wh21);display:none;touch-action:none;pointer-events:auto;filter:drop-shadow(0 3px 6px #0008)}
+#wheel21 svg{width:100%;height:100%;display:block}
+#drive.st21-wheel #wheel21{display:block}
+
+/* clutch (manual only) bottom-left */
+#clutch21{display:none;position:absolute;left:var(--l);bottom:var(--b);place-items:center;padding:0;background:#3c4a5af5;border:1px solid #ffffff50;color:#fff;touch-action:none;pointer-events:auto}
+#drive.gb21-manual #clutch21{display:grid}
+
+/* gear panels sit just left of the pedals */
+#gears21{position:absolute;bottom:var(--b);right:calc(var(--r) + 2*var(--pw21) + 20px);pointer-events:auto;touch-action:none}
+#gears21>div{display:none}
+#gears21 button,#gears21 output{width:var(--gb21);height:var(--gb21);min-height:0;padding:0;border-radius:50%;background:#0b0f14e0;border:2px solid #ffffff55;color:#fff;font:800 calc(var(--gb21)*.42) system-ui;display:grid;place-items:center}
+#gears21 button[aria-pressed=true]{background:#ffb12c;color:#131c27;border-color:#ffb12c}
+#drive.gb21-auto #auto21,#drive.gb21-semi #semi21{display:grid;gap:6px}
+#semi21 output{border-radius:12px;background:#131c27;color:#ffcb71;border-color:#ffb12c}
+/* H-pattern: 1 3 5 on top, N in the gate, R 2 4 6 below */
+#drive.gb21-manual #man21{display:grid;grid-template-columns:repeat(4,var(--gb21));grid-template-rows:var(--gb21) calc(var(--gb21)*.6) var(--gb21);gap:4px 8px;padding:8px;border-radius:16px;background:#0b0f1488;
+  background-image:linear-gradient(#ffffff60,#ffffff60);background-size:calc(100% - 16px - var(--gb21)) 4px;background-position:calc(8px + var(--gb21)/2) 50%;background-repeat:no-repeat}
+#man21 [data-g="1"]{grid-column:2}
+#man21 .n21{grid-column:1/-1;justify-self:center;width:calc(var(--gb21)*.6);height:calc(var(--gb21)*.6);font-size:calc(var(--gb21)*.26)}
+#man21 [data-g="-1"]{color:#ff5a4d}
+
+#toast21{position:absolute;left:50%;top:30%;transform:translateX(-50%);background:#0b1824ee;border:1px solid #ffb12c;color:#fff;padding:8px 16px;border-radius:12px;font:700 14px system-ui;pointer-events:none;z-index:5}
+/* manual: the H-shifter needs the middle, so the km/h readout moves beside the clutch */
+#drive.gb21-manual #speed{left:calc(var(--l) + var(--pw21) + 12px);transform:none}
