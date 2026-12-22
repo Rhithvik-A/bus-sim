@@ -67,3 +67,7 @@
 
 /* no "Buy me a tea" or "Advertise With Us" anywhere */
 .support21,#advertise,#menuLinks21{display:none!important}
+
+/* map of the free-roam roads: small in the corner, tap to enlarge */
+#map21{position:absolute;left:auto!important;z-index:6;right:var(--r);top:calc(var(--t,12px) + 58px);width:clamp(92px,min(28vh,28vw),150px);height:clamp(92px,min(28vh,28vw),150px);border-radius:14px;border:1px solid #ffffff40;pointer-events:auto;cursor:pointer}
+#map21.big21{left:50%!important;right:auto;top:50%;transform:translate(-50%,-50%);width:min(92vw,900px);height:min(80vh,640px);z-index:40}

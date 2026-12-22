@@ -2,7 +2,7 @@
 // Hooked into the game by build21.py (C21phys, C21in, C21lbl).
 (() => {
   const phone = matchMedia('(pointer:coarse)').matches;
-  const DEF = { steer: 'arrows', sens: 1, pedals: 'buttons', gears: 'auto', prevSteer: 'arrows', turn: 'off', gfx: phone ? 'low' : 'normal' };
+  const DEF = { steer: 'arrows', sens: 1, pedals: 'buttons', gears: 'auto', prevSteer: 'arrows', turn: 'off', traffic: 1, gfx: phone ? 'low' : 'normal' };
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem('c21') || '{}') } catch {}
   const C21 = window.C21 = { s: { ...DEF, ...saved }, an: {}, dir: 'D', sg: 0, tilt: 0, wheel: 0, ramp: 0, t: 0, bus: null };
@@ -29,6 +29,7 @@
 
   // replaces the game's gear/force block; a,r,i = distance to stop, lane offset, assist target speed
   window.C21phys = (n, e, t, a, r, i, s) => {
+    if (C21R.ghosting) return; // stand-in bus used by roam21.js
     const M = C21.s.gears, gas = +e.gas || 0, brk = +e.brake || 0, cl = M === 'manual' ? +e.clutch || 0 : 0;
     const v = n.v;
     let drive = 0, ratio = 0, eb = 0;
@@ -77,7 +78,7 @@
   // merge the game's boolean inputs with analog pedals and steering
   window.C21in = (H, bus, world) => {
     if (C21.bus !== bus) { C21.bus = bus; paint() }
-    C21.world = world;
+    C21.world = world; thinTraffic(world, bus);
     const now = performance.now(), dt = Math.min(.1, (now - (C21.t || now)) / 1000); C21.t = now;
     const o = Object.assign({}, H), S = C21.s;
     o.gas = H.gas ? C21.an.gas ?? 1 : 0;
@@ -89,6 +90,19 @@
     o.axis = key ? C21.ramp : S.steer === 'tilt' ? C21.tilt : S.steer === 'wheel' ? C21.wheel : 0;
     return o;
   };
+
+  // traffic amount: 1 = the game's own 36 vehicles, 0 = empty roads, 2 = those plus 24 more
+  const TRAFFIC = ['Empty', 'Very light', 'Light', 'Fairly light', 'Normal', 'Busy', 'Heavy', 'Very heavy', 'Jam'];
+  let fleet = null, fleetOf = null;
+  function thinTraffic(w, bus) {
+    if (fleetOf !== w) fleetOf = w, fleet = w.cars.filter(c => !c.entry && !c.feeder && !c.escort && !c.parked)
+      .sort((a, b) => !!a.extra21 - !!b.extra21 || (a.i * 7) % 36 - (b.i * 7) % 36); // thin out evenly, extras last
+    const lvl = C21.s.traffic, want = Math.round(lvl <= 1 ? 36 * lvl : 36 + (fleet.length - 36) * (lvl - 1));
+    fleet.forEach((c, i) => {
+      if (i >= want) c.hidden = c.off21 = true;
+      else if (c.off21) c.off21 = c.hidden = false, c.s = bus.s - 1e5; // the game brings it back in just out of sight
+    });
+  }
 
   window.C21lbl = l => {
     if (C21.s.gears === 'auto') return l.hold ? 'N' : C21.dir === 'D' ? 'D' + l.gear : C21.dir;
@@ -181,6 +195,8 @@
   let kerbAt = 0;
   // touching the road edge: make the scrape sound; only if heading into the edge, halve the angle so the bus slides along it
   window.C21kerb = (n, road, side) => {
+    if (C21R.ghosting) return road;
+    if (C21R.tryEnter(n, side)) return n.yaw; // a real turning, not a kerb: carry on in free roam
     kerbAt = performance.now(); C21.kerbV = Math.abs(n.v);
     let rel = n.yaw - road;
     if (side * Math.sign(rel) * Math.sign(n.v) > 0) rel *= .5;
@@ -231,7 +247,9 @@
 
   // at most one counted collision (and one crash sound) every 5 s
   let lastCrash = -1e9;
+  window.C21scrape = v => { kerbAt = performance.now(); C21.kerbV = Math.abs(v) }; // kerb contact off the 21G route
   window.C21crash = (w, n) => {
+    if (C21R.ghosting) return false;
     if (w.time >= lastCrash && w.time - lastCrash < 5) return false; // clock restarts on a new drive
     lastCrash = w.time; crashSound(clamp(Math.abs(n.v) / 8, 0, 1));
     return true;
@@ -299,6 +317,7 @@
       b.setAttribute('aria-pressed', S[seg.dataset.k] === b.dataset.v);
       if (seg.dataset.k === 'steer') b.disabled = S.gears === 'manual';
     }));
+    const tr = document.getElementById('traffic21'); if (tr) { tr.value = S.traffic; tr.nextElementSibling.textContent = TRAFFIC[S.traffic * 4] }
     const sens = document.querySelector('#ctl21 input'); if (sens) { sens.value = S.sens; sens.nextElementSibling.textContent = S.sens.toFixed(1) + '×' }
     const note = document.getElementById('note21'); if (note) note.hidden = S.gears !== 'manual';
     document.querySelectorAll('#gears21 [data-d]').forEach(b => b.setAttribute('aria-pressed', b.dataset.d === C21.dir));
@@ -389,6 +408,7 @@
       <div class=grp21><span class=lbl21>Steering</span>${seg('steer', [['arrows', 'Arrows'], ['tilt', 'Tilt'], ['wheel', 'Wheel']])}</div>
       <div class=grp21><label class=lbl21>Steering sensitivity <input type=range min=.3 max=2 step=.1><output></output></label></div>
       <div class=grp21><span class=lbl21>Turn assist (bus follows bends)</span>${seg('turn', [['off', 'Off'], ['on', 'On']])}</div>
+      <div class=grp21><label class=lbl21>Traffic <input id=traffic21 type=range min=0 max=2 step=.25><output></output></label></div>
       <div class=grp21><span class=lbl21>Pedals</span>${seg('pedals', [['buttons', 'Tap'], ['slider', 'Slider']])}</div>
       <div class=grp21><span class=lbl21>Graphics (lower = smoother)</span>${seg('gfx', [['normal', 'Normal'], ['low', 'Low'], ['vlow', 'Very low']])}</div>
       <div class="grp21 wide21"><span class=lbl21>Gearbox</span>${seg('gears', [['auto', 'Auto D/N/R'], ['semi', 'Semi-auto'], ['manual', 'Manual']])}
@@ -396,6 +416,8 @@
     settings.insertBefore(panel, document.getElementById('actions'));
     panel.addEventListener('click', ev => { const b = ev.target.closest('.seg21 button'); if (b) set(b.parentNode.dataset.k, b.dataset.v) });
     panel.querySelector('input').addEventListener('input', ev => { C21.s.sens = +ev.target.value; save(); paint() });
+
+    document.getElementById('traffic21').addEventListener('input', ev => { C21.s.traffic = +ev.target.value; save(); paint() });
 
     // driving HUD
     const wheel = h('div', { id: 'wheel21', role: 'slider', ariaLabel: 'Steering wheel' }, WHEEL);
