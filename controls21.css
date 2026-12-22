@@ -104,3 +104,14 @@
 #stop{max-width:min(230px,30vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #distance{max-width:min(230px,30vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (max-aspect-ratio:1/1){#stop,#distance{max-width:36vw}#drive #tip{bottom:calc(var(--b) + var(--phh21) + 118px)}#drive.gb21-manual #tip{bottom:calc(var(--b) + var(--phh21) + 200px)}}
+
+/* big map: drag, pinch, zoom buttons */
+#map21{touch-action:none!important}
+#mapBtns21{display:none}
+#drive.map21-big #mapBtns21{display:flex;position:absolute;z-index:41;left:50%;top:calc(50% + min(40vh,320px) - 54px);transform:translateX(-50%);gap:8px;pointer-events:auto}
+#mapBtns21 button{width:46px;height:46px;min-height:0;padding:0;border-radius:14px;background:#1b3650;border:1px solid #ffffff66;color:#fff;font:800 20px system-ui;display:grid;place-items:center}
+/* free ride */
+#freeride21{display:block;box-sizing:border-box;width:min(470px,49vw);min-height:44px;margin-top:8px;padding:8px 12px;border-radius:12px;border:1px solid #6cffc2aa;background:linear-gradient(120deg,#0f5a4a,#123c55);color:#eafff6;font:600 14px system-ui}
+#freeride21 b{font-size:16px;margin-right:6px}
+@media (max-aspect-ratio:1/1){#freeride21{width:100%}}
+@media (orientation:landscape) and (max-height:525px){#freeride21{width:min(430px,58vw);min-height:40px;margin-top:6px}}
