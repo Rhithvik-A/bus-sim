@@ -11,7 +11,7 @@
 
   let G, world = null, n0 = null;
   // every drivable strip, cut into pieces <= 40 m. kind 0 = new road, 1 = 21G carriageway, 2 = its opposite carriageway
-  const S = [], grid = new Map(), tiles = new Map(), route = [], ways = [], nodes = new Map(), sigs = new Map(), boards = new Map();
+  const S = [], grid = new Map(), tiles = new Map(), route = [], ways = [], nodes = new Map(), sigs = new Map(), poles = new Map(), boards = new Map();
   const taken = new Set(); // 5 m cells already holding a building
 
   // ---------- geometry ----------
@@ -114,56 +114,111 @@
       seen.push({ s: q.s, name: w.name, w, x, z });
     }
     R.mouths = seen;
-    for (let i = 0; i < D.signals.length; i++) { const [x, z] = D.signals[i]; put(sigs, cellOf(x / 10, z / 10), { x: x / 10, z: z / 10 }) }
+    const lit = new Map();
+    for (let i = 0; i < D.signals.length; i++) { const [x, z] = D.signals[i]; const q = { x: x / 10, z: z / 10, stops: [] }; lit.set(x + ',' + z, q); put(sigs, cellOf(q.x, q.z), q) }
+    for (const s of S) if (!s.kind && !s.joint) for (const dir of s.w.one ? [1] : [1, -1]) {
+      const ex = s.ax + (dir > 0 ? s.ux * s.L : 0), ez = s.az + (dir > 0 ? s.uz * s.L : 0), q = lit.get(Math.round(ex * 10) + ',' + Math.round(ez * 10)); if (!q) continue;
+      const fx = s.ux * dir, fz = s.uz * dir;
+      place: for (const sd of [1, -1]) for (let back = 5; back <= 30; back += 1.5) for (const out of [.6, 1.6]) { // left kerb first, further back until the corner is clear
+        const o = (s.half + out) * sd, x = ex - fx * back + fz * o, z = ez - fz * back - fx * o;
+        if (near(x, z).d < .45) continue;
+        const stop = { q, back, x, z, fx, fz, h: Math.atan2(fx, -fz), half: s.half, one: s.w.one, ex, ez }; q.stops.push(stop); put(poles, cellOf(x, z, TILE), stop); break place;
+      }
+    }
   }
 
   // ---------- clear the old scenery out of the new turnings ----------
-  function clearScenery() {
-    const strip = new Set();
-    for (const s of S) if (!s.kind && routePoint(s.ax, s.az).d < 260)
-      for (let t = 0; t <= s.L; t += 10) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) strip.add(cellOf(s.ax + s.ux * t + a * 12, s.az + s.uz * t + b * 12, 12));
-    const blocked = (x, z) => {
-      if (!strip.has(cellOf(x, z, 12)) || near(x, z, isNew).d > .9) return false;
-      const h = near(x, z, isRoute); return !h.s || (h.d > .15 && Math.abs(h.s.y0) < .3) };
-    G.scene.updateMatrixWorld(true);
-    const skip = new Set([G.bus, ...G.ho.map(h => h.g)]), v = new G.Vec(), gone = [];
-    const claim = (x, y, z) => { if (y > 2.6 && y < 60) taken.add(cellOf(x, z, 5)) };
-    const visit = o => {
-      if (skip.has(o)) return;
-      const g = o.geometry, p = g?.attributes?.position, e = o.matrixWorld.elements;
-      if (o.isInstancedMesh) {
-        const m = o.instanceMatrix.array;
-        for (let i = 0; i < m.length; i += 16) {
-          claim(m[i + 12], m[i + 13], m[i + 14]);
-          if (blocked(m[i + 12], m[i + 14]) && m[i + 13] < 9) { m.fill(0, i, i + 12); o.instanceMatrix.needsUpdate = true }
-        }
-      } else if (o.isMesh && p && p.count > 2) {
-        const still = e[0] === 1 && e[10] === 1 && !e[12] && !e[14] && !e[13], a = p.array;
-        if (still && p.itemSize === 3 && !p.isInterleavedBufferAttribute) {
-          const ix = g.index?.array, N = ix ? ix.length : p.count; let cut = false;
-          for (let i = 0; i + 2 < N; i += 3) {
-            const A = (ix ? ix[i] : i) * 3, B = (ix ? ix[i + 1] : i + 1) * 3, C = (ix ? ix[i + 2] : i + 2) * 3;
-            claim(a[A], a[A + 1], a[A + 2]);
-            const top = Math.max(a[A + 1], a[B + 1], a[C + 1]), low = Math.min(a[A + 1], a[B + 1], a[C + 1]);
-            if (top < .1 || low > 7) continue;
-            const mx = (a[A] + a[B] + a[C]) / 3, mz = (a[A + 2] + a[B + 2] + a[C + 2]) / 3;
-            if (Math.abs(a[A] - mx) + Math.abs(a[A + 2] - mz) > 60) continue; // terrain-sized pieces
-            if (blocked(a[A], a[A + 2]) || blocked(a[B], a[B + 2]) || blocked(a[C], a[C + 2]) || blocked(mx, mz)) {
-              if (ix) ix[i + 1] = ix[i + 2] = ix[i]; else for (const Q of [B, C]) a[Q] = a[A], a[Q + 1] = a[A + 1], a[Q + 2] = a[A + 2];
-              cut = true;
-            }
-          }
-          if (cut) (g.index || p).needsUpdate = true;
-        } else if (!still) {
-          if (!g.boundingSphere) g.computeBoundingSphere();
-          v.setFromMatrixPosition(o.matrixWorld); claim(v.x, v.y, v.z);
-          if (g.boundingSphere.radius < 12 && v.y < 7 && blocked(v.x, v.z)) gone.push(o);
-        }
+  function* clearScenery() { // runs in small slices, so opening the game stays quick
+    const onLine = new Set(); for (const p of route) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) onLine.add(cellOf(p.x + a * 320, p.z + b * 320, 320));
+    const strip = new Set(), zone = new Set(); // strip: 12 m cells touching a new road; zone: 24 m cells where houses may stand
+    for (const s of S) {
+      if (s.kind || !onLine.has(cellOf(s.ax, s.az, 320))) continue;
+      const r = s.half + 2, q = Math.ceil(r / 12);
+      for (let t = 0, L = s.L + 9; t <= L; t += 10) {
+        const x = s.ax + s.ux * Math.min(t, s.L), z = s.az + s.uz * Math.min(t, s.L);
+        for (let a = -q; a <= q; a++) for (let b = -q; b <= q; b++) strip.add(cellOf(x + a * 12, z + b * 12, 12));
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) zone.add(cellOf(x + a * 24, z + b * 24, 24));
       }
-      for (const c of o.children) visit(c);
+    }
+    const memo = new Map(); // answers per 0.5 m: walls, windows and roofs ask about the same spots again and again
+    const blocked = (x, z) => {
+      if (!strip.has(cellOf(x, z, 12))) return false;
+      const k = (Math.floor(x * 2) + 65536) * 131072 + Math.floor(z * 2) + 65536; let v = memo.get(k);
+      if (v === undefined) memo.set(k, v = near(x, z, isNew).d < .9);
+      if (!v) return false;
+      const h = near(x, z, isRoute); return !h.s || h.d > 3 || (h.d > .15 && Math.abs(h.s.y0) < .3) };
+    G.scene.updateMatrixWorld(true);
+    const skip = new Set([G.bus, ...G.ho.map(h => h.g)]), v = new G.Vec(), gone = [], solids = [], meshes = [], props = [];
+    const collect = o => {
+      if (skip.has(o)) return;
+      const p = o.geometry?.attributes?.position, e = o.matrixWorld.elements;
+      if (o.isInstancedMesh) solids.push(o);
+      else if (o.isMesh && p && p.count > 2) {
+        if (e[0] !== 1 || e[10] !== 1 || e[12] || e[13] || e[14]) props.push(o);
+        else if (p.itemSize === 3 && !p.isInterleavedBufferAttribute) meshes.push(o);
+      }
+      for (const c of o.children) collect(c);
     };
-    visit(G.scene);
+    collect(G.scene);
+    // footprint of one instance on the ground: centre, two half-axes, height
+    const foot = (b, m, i) => {
+      const X = (b.max.x - b.min.x) / 2, Z = (b.max.z - b.min.z) / 2;
+      return { x: m[i + 12], z: m[i + 14], ax: m[i] * X, az: m[i + 2] * X, bx: m[i + 8] * Z, bz: m[i + 10] * Z, y: m[i + 13], h: (b.max.y - b.min.y) * Math.hypot(m[i + 4], m[i + 5], m[i + 6]) } };
+    const over = (f, test) => { // any point of the footprint, sampled every 2 m or so
+      const na = Math.max(1, Math.ceil(Math.hypot(f.ax, f.az))), nb = Math.max(1, Math.ceil(Math.hypot(f.bx, f.bz)));
+      for (let a = -na; a <= na; a++) for (let b = -nb; b <= nb; b++) if (test(f.x + f.ax * a / na + f.bx * b / nb, f.z + f.az * a / na + f.bz * b / nb)) return true;
+      return false };
+    // 1: whole buildings that reach over a road. Everything standing on their plot goes too (roofs, windows, boards)
+    const plots = new Map();
+    for (const o of solids) {
+      yield; const g = o.geometry; if (!g.boundingBox) g.computeBoundingBox();
+      for (let i = 0, m = o.instanceMatrix.array; i < m.length; i += 16) {
+        if (!zone.has(cellOf(m[i + 12], m[i + 14], 24))) continue;
+        const f = foot(g.boundingBox, m, i), w = Math.hypot(f.ax, f.az), d = Math.hypot(f.bx, f.bz);
+        if (f.h < 2 || f.y > 14 || Math.min(w, d) < .6 || Math.max(w, d) < 1.5 || Math.max(w, d) > 30 || !over(f, blocked)) continue;
+        const k = 1 + .9 / w, q = 1 + .9 / d, c = new Set(); Object.assign(f, { ax: f.ax * k, az: f.az * k, bx: f.bx * q, bz: f.bz * q, w: w * k, d: d * q });
+        over(f, (x, z) => { c.add(cellOf(x, z, 8)); return false }); for (const n of c) put(plots, n, f);
+      }
+    }
+    const onPlot = (x, z) => (plots.get(cellOf(x, z, 8)) || []).some(f => { const dx = x - f.x, dz = z - f.z; return Math.abs(dx * f.ax + dz * f.az) <= f.w * f.w && Math.abs(dx * f.bx + dz * f.bz) <= f.d * f.d });
+    const bad = (x, z) => blocked(x, z) || onPlot(x, z), claim = (x, y, z) => { if (y > 2.6 && y < 60) taken.add(cellOf(x, z, 5)) };
+    // 2: clear it all, and note where the remaining buildings stand
+    for (const o of solids) { yield; for (let i = 0, m = o.instanceMatrix.array; i < m.length; i += 16) {
+      if (!zone.has(cellOf(m[i + 12], m[i + 14], 24))) continue;
+      const f = foot(o.geometry.boundingBox, m, i), low = f.y - f.h / 2 < 5.5, long = Math.max(Math.hypot(f.ax, f.az), Math.hypot(f.bx, f.bz)) > 30;
+      if (onPlot(f.x, f.z) || (low && f.y + f.h / 2 > .12 && (long ? blocked(f.x, f.z) : over(f, blocked)))) m.fill(0, i, i + 12), o.instanceMatrix.needsUpdate = true;
+      else if (f.h > 2 && !long) over(f, (x, z) => { claim(x, f.y + f.h / 2, z); return false });
+    } }
+    for (const o of meshes) {
+      yield; const g = o.geometry, p = g.attributes.position, a = p.array, ix = g.index?.array, N = ix ? ix.length : p.count; let cut = false;
+      for (let i = 0; i + 2 < N; i += 3) {
+        const A = (ix ? ix[i] : i) * 3, B = (ix ? ix[i + 1] : i + 1) * 3, C = (ix ? ix[i + 2] : i + 2) * 3;
+        const top = Math.max(a[A + 1], a[B + 1], a[C + 1]), low = Math.min(a[A + 1], a[B + 1], a[C + 1]);
+        if (top < .1 || !zone.has(cellOf(a[A], a[A + 2], 24))) continue;
+        const mx = (a[A] + a[B] + a[C]) / 3, mz = (a[A + 2] + a[B + 2] + a[C + 2]) / 3, reach = Math.abs(a[A] - mx) + Math.abs(a[A + 2] - mz);
+        let hit = false;
+        if (reach < 60) {
+          hit = onPlot(mx, mz);
+          const close = strip.has(cellOf(mx, mz, 12)) || strip.has(cellOf(a[A], a[A + 2], 12)) || strip.has(cellOf(a[B], a[B + 2], 12)) || strip.has(cellOf(a[C], a[C + 2], 12));
+          if (!hit && low < 5.5 && close) for (const [P, Q] of [[A, B], [B, C], [C, A]]) { // along each edge, so long walls are caught as well
+            const n = Math.max(1, Math.ceil(Math.hypot(a[P] - a[Q], a[P + 2] - a[Q + 2]) / 2));
+            for (let k = 0; k < n && !hit; k++) hit = blocked(a[P] + (a[Q] - a[P]) * k / n, a[P + 2] + (a[Q + 2] - a[P + 2]) * k / n);
+            if (hit) break;
+          }
+        }
+        if (!hit) { claim(a[A], top, a[A + 2]); claim(mx, top, mz); continue }
+        if (ix) ix[i + 1] = ix[i + 2] = ix[i]; else for (const Q of [B, C]) a[Q] = a[A], a[Q + 1] = a[A + 1], a[Q + 2] = a[A + 2];
+        cut = true;
+      }
+      if (cut) (g.index || p).needsUpdate = true;
+    }
+    for (const o of props) {
+      const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+      v.setFromMatrixPosition(o.matrixWorld);
+      if (g.boundingSphere.radius < 12 && (onPlot(v.x, v.z) || (v.y < 7 && blocked(v.x, v.z)))) gone.push(o); else claim(v.x, v.y, v.z);
+    }
     for (const o of gone) o.removeFromParent();
+    R.block = blocked; R.scenery = [solids, meshes]; R.cleared = [...new Set([...plots.values()].flat())].length;
   }
 
   // ---------- signs ----------
@@ -225,6 +280,7 @@
   // ---------- signals: two phases, all junctions on one clock ----------
   const phase = h => Math.abs(Math.sin(h)) > .707 ? 1 : 0, clock = () => (world?.time || 0) % 46;
   const light = ph => { const t = (clock() + ph * 23) % 46; return t < 19 ? 'green' : t < 22 ? 'amber' : 'red' };
+  const lineAt = (s, h) => { let b = 5, best = .8; for (const p of s.stops) { const c = Math.cos(p.h - h); if (c > best) best = c, b = p.back } return b }; // stop line distance before the junction
   const lamps = [];
   function paintLamps() {
     for (const { ph, k, m } of lamps) m.color.set(light(ph) === k ? { red: 0xff3024, amber: 0xffb218, green: 0x34f07a }[k] : 0x20262b);
@@ -326,13 +382,11 @@
       } else solid.shape(P(.3, -.505, 1.05), [.12, 2.1, 1.1], o.trim, -o.h);
       if (o.tank && !LOW) solid.shape(P(.25, .2, H + .7), [1.3, 1.4, 1.3], 0x1d2023, 0, 'column');
     }
-    for (const s of segs) if (!s.joint) for (const q of sigs.get(cellOf(s.ax + s.ux * s.L, s.az + s.uz * s.L)) || []) for (const dir of s.w.one ? [1] : [1, -1]) {
-      const ex = s.ax + (dir > 0 ? s.ux * s.L : 0), ez = s.az + (dir > 0 ? s.uz * s.L : 0); if (Math.hypot(ex - q.x, ez - q.z) > .3) continue;
-      const fx = s.ux * dir, fz = s.uz * dir, o = s.half + .5, x = ex - fx * 5 + fz * o, z = ez - fz * 5 - fx * o, h = Math.atan2(fx, -fz);
+    for (const { x, z, fx, fz, h, back, half, one, ex, ez } of poles.get(k) || []) {
       solid.shape([x, 2.6, z], [.15, 5.2, .15], 0x30383e); solid.shape([x, 4.6, z], [.5, 1.6, .3], 0x14191d, -h);
       ['red', 'amber', 'green'].forEach((c, i) => bulbs[phase(h) * 3 + i].shape([x - fx * .2, 5.1 - i * .5, z - fz * .2], [.34, .34, .12], 0xffffff, -h));
-      const st = b => [ex - fx * 5 + fz * b, .045, ez - fz * 5 - fx * b], lo = s.w.one ? -s.half : 0; // stop line across our side
-      solid.beam(st(lo), st(s.half), .4, .02, 0xf5f3ea);
+      const st = b => [ex - fx * back + fz * b, .045, ez - fz * back - fx * b]; // stop line across our side
+      solid.beam(st(one ? -half : 0), st(half), .4, .02, 0xf5f3ea);
     }
     for (const o of signs) { const m = signMesh(o, solid); own.push(m.material.map, m.material); g.add(m) }
     const rm = road.mesh(asphalt, g); rm?.layers.set(1);
@@ -344,11 +398,11 @@
     const { x, z } = G.bus.position, far = Math.min(330, (G.climate.quality?.range || 346) * (R.on ? 1 : .72)), ti = Math.floor(x / TILE), tj = Math.floor(z / TILE), m = Math.ceil(far / TILE);
     let best = null, bd = 1e9;
     for (let a = -m; a <= m; a++) for (let b = -m; b <= m; b++) {
-      const k = key(ti + a, tj + b); if (live.has(k) || !(tiles.has(k) || boards.has(k))) continue;
+      const k = key(ti + a, tj + b); if (live.has(k) || !(tiles.has(k) || boards.has(k) || poles.has(k))) continue;
       const d = Math.hypot(Math.max(Math.abs(x - (ti + a + .5) * TILE) - 80, 0), Math.max(Math.abs(z - (tj + b + .5) * TILE) - 80, 0));
       if (d < far && d < bd) bd = d, best = [k, ti + a, tj + b];
     }
-    if (best) buildTile(...best); // one tile per frame
+    if (best && !clearing) buildTile(...best); // one tile per frame, once we know where the old buildings stand
     for (const [k, t] of live) {
       const a = Math.floor(k / 8192) - 4096, b = k % 8192 - 4096, d = Math.hypot(Math.max(Math.abs(x - (a + .5) * TILE) - 80, 0), Math.max(Math.abs(z - (b + .5) * TILE) - 80, 0));
       if (d > far + 70) { G.scene.remove(t.g); t.own.forEach(o => o.dispose()); live.delete(k) }
@@ -402,8 +456,8 @@
         if (f > 0 && f < 45 && l < (c.wide + k.wide) / 2 + .3 && Math.cos(k.h - c.h) > -.3) { const q = f - (c.len + k.len) / 2; if (q < gap) gap = q, lead = k.v * Math.max(0, Math.cos(k.h - c.h)), who = 2 }
       }
       const ph = light(phase(c.h));
-      if (ph !== 'green') for (let q = 6; q < 34; q += 14) for (const s of sigs.get(cellOf(c.x + fx * q, c.z + fz * q)) || []) {
-        const f = (s.x - c.x) * fx + (s.z - c.z) * fz - 6 - c.len / 2, l = Math.abs((s.z - c.z) * fx - (s.x - c.x) * fz);
+      if (ph !== 'green') for (let q = 6; q < 62; q += 18) for (const s of sigs.get(cellOf(c.x + fx * q, c.z + fz * q)) || []) {
+        const f = (s.x - c.x) * fx + (s.z - c.z) * fz - lineAt(s, c.h) - 1 - c.len / 2, l = Math.abs((s.z - c.z) * fx - (s.x - c.x) * fz);
         if (l < 6 && f > -1.5 && f < gap && (ph === 'red' || f > c.v * 1.6)) gap = f, lead = 0, who = 3;
       }
       const target = Math.min(c.cruise, Math.sqrt(lead * lead * (lead < 90 ? 1 : 0) + 5 * Math.max(0, gap - 2.2)), 4 + 9 * Math.max(0, Math.cos(wrap(c.th - c.h) * 1.6)));
@@ -498,10 +552,15 @@
       const f = (s.x - x) * fx + (s.z - z) * fz, l = Math.abs((s.z - z) * fx - (s.x - x) * fz);
       if (l < 9 && f > 0 && f < ad) ahead = s, ad = f;
     }
-    const was = R.sig; R.sig = ahead; R.sigD = ad - 5;
+    const was = R.sig; R.sig = ahead; R.sigD = ahead ? ad - lineAt(ahead, R.h) : 99;
     if (was && was !== ahead && Math.hypot(was.x - x, was.z - z) < 9 && n.v > .5 && light(phase(R.h)) === 'red' && w.time - R.redAt > 9) R.redAt = w.time, w.reds++, w.flash = 2, w.warning = 'Red light crossed';
   }
+  let clearing = null;
   function pose(g, n) {
+    if (clearing) { // a little per frame: more while the menu is up
+      const end = performance.now() + (document.getElementById('drive').hidden ? 24 : 9); let r; do r = clearing.next(); while (!r.done && performance.now() < end);
+      if (r.done) clearing = null, R.ready = true;
+    }
     if (n !== n0) R.on = false;
     if (R.on) g.position.set(R.x, R.y + .02, R.z), g.rotation.set(0, -R.h, 0, 'YXZ');
     const now = performance.now(), dt = Math.min(.08, (now - (R.t || now)) / 1000); R.t = now;
@@ -555,9 +614,9 @@
 
   function init(g) {
     G = g; R.G = g; const t0 = performance.now();
-    buildNetwork(); clearScenery(); planSigns(); materials(); initMap();
+    buildNetwork(); const t1 = performance.now(); clearing = clearScenery(); clearing.next(); const t2 = performance.now(); planSigns(); materials(); initMap();
     shade = { geo: new G.Plane(1, 1), mat: new G.Basic({ color: 0, transparent: true, opacity: .34, depthWrite: false }) }; shade.geo.rotateX(-Math.PI / 2);
-    R.stats = { ms: Math.round(performance.now() - t0), segs: S.length, mouths: R.mouths.length, signs: [...boards.values()].reduce((a, b) => a + b.length, 0) };
+    R.stats = { net: Math.round(t1 - t0), clear: Math.round(t2 - t1), ms: Math.round(performance.now() - t0), segs: S.length, mouths: R.mouths.length, signs: [...boards.values()].reduce((a, b) => a + b.length, 0) };
   }
-  Object.assign(R, { cars, live, near, routePoint, S, ways, drive, stream, tiles });
+  Object.assign(R, { poles, taken, cars, live, near, routePoint, S, ways, drive, stream, tiles });
 })();

@@ -71,3 +71,36 @@
 /* map of the free-roam roads: small in the corner, tap to enlarge */
 #map21{position:absolute;left:auto!important;z-index:6;right:var(--r);top:calc(var(--t,12px) + 58px);width:clamp(92px,min(28vh,28vw),150px);height:clamp(92px,min(28vh,28vw),150px);border-radius:14px;border:1px solid #ffffff40;pointer-events:auto;cursor:pointer}
 #map21.big21{left:50%!important;right:auto;top:50%;transform:translate(-50%,-50%);width:min(92vw,900px);height:min(80vh,640px);z-index:40}
+
+/* radio */
+#radio21{font-size:20px;min-width:44px;padding:0 10px}
+#radio21[aria-pressed=true]{background:#ffb12c!important;color:#131c27!important}
+#radioBox21{position:absolute;z-index:45;right:var(--r);top:calc(var(--t,12px) + 56px);width:min(280px,88vw);max-height:calc(100vh - 80px);overflow:auto;box-sizing:border-box;padding:12px;border-radius:16px;background:#0c2135f7;border:1px solid #ffffff40;color:#fff;font:600 13px system-ui;pointer-events:auto;display:grid;gap:9px}
+#radioBox21[hidden]{display:none}
+#radioBox21,#radioBox21 *{touch-action:pan-y!important}
+.rn21 b{display:block;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rn21 small{color:#ffcb71;font-size:12px}
+.rc21{display:grid;grid-template-columns:1fr 1.4fr 1fr;gap:7px}
+#radioBox21 button,#radioBox21 select,.rf21{min-height:44px;width:100%;box-sizing:border-box;border-radius:12px;border:1px solid #ffffff40;background:#1b3650;color:#fff;font:700 15px system-ui;padding:0 10px}
+#radioBox21 .rp21{background:#ffb12c;color:#131c27}
+#radioBox21 label{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:10px}
+#radioBox21 input[type=range]{accent-color:#ffb12c;width:100%;height:30px;margin:0}
+#radioBox21 .rf21{display:grid;place-items:center;grid-template-columns:1fr;cursor:pointer}
+.rf21 input{position:absolute;opacity:0;width:1px;height:1px}
+.rf21:focus-within{outline:2px solid #ffb12c}
+
+/* portrait: wheel, gears, pedals and speed each get their own space */
+@media (max-aspect-ratio:1/1){
+ :root{--gb21:clamp(38px,11vw,56px);--wh21:clamp(120px,38vw,260px)}
+ #drive #speed,#drive.gb21-manual #speed{left:auto;transform:none;box-sizing:border-box;width:var(--gb21);min-width:0;padding:5px 0;right:calc(var(--r) + 2*var(--pw21) + 20px);bottom:calc(var(--b) + 3*var(--gb21) + 24px)}
+ #drive #speed strong{font-size:19px}
+ #drive #speed{font-size:9px}
+ /* the H-shifter is wide, so it goes above the lights and horn */
+ #drive.gb21-manual #gears21{right:var(--r);bottom:calc(var(--b) + var(--phh21) + 62px)}
+ #drive.gb21-manual #speed{bottom:var(--b);width:54px}
+ #start21{right:var(--r);bottom:calc(var(--b) + var(--phh21) + var(--gb21)*2.6 + 92px)}
+}
+/* long road names stay clear of the top buttons; the hint sits above the controls in portrait */
+#stop{max-width:min(230px,30vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#distance{max-width:min(230px,30vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-aspect-ratio:1/1){#stop,#distance{max-width:36vw}#drive #tip{bottom:calc(var(--b) + var(--phh21) + 118px)}#drive.gb21-manual #tip{bottom:calc(var(--b) + var(--phh21) + 200px)}}
