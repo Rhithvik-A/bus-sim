@@ -362,7 +362,7 @@
       if (!(ev.buttons || ev.pointerType === 'touch')) return;
       if (ev.type === 'pointerdown' || !r) r = el.getBoundingClientRect();
       const v = C21.s.pedals === 'slider' ? val(ev) : 1;
-      C21.an[name] = v;
+      C21.an[name] = v ** 1.7; // progressive like a real pedal: halfway = a third of the power, only the top is full
       if (Math.abs(v - last) > .02) last = v, el.style.setProperty('--amt', v); // skip style churn on tiny moves
     };
     el.addEventListener('pointerdown', upd);
