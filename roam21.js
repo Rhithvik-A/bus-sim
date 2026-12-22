@@ -18,7 +18,8 @@
   // ---------- geometry ----------
   function addSeg(ax, az, bx, bz, half, kind, o = {}) {
     const L = Math.hypot(bx - ax, bz - az); if (L < .05) return;
-    const s = { ax, az, ux: (bx - ax) / L, uz: (bz - az) / L, L, half, kind, y0: 0, y1: 0, w: null, ...o }, i = S.push(s) - 1, m = half + 14;
+    let s = { ax, az, ux: (bx - ax) / L, uz: (bz - az) / L, L, half, kind, y0: 0, y1: 0, w: null, ...o }; const i = S.push(s) - 1, m = half + 14;
+    s.lo = kind ? Math.abs(s.y0) : Math.min(s.y0, s.y1); s.up = !kind && s.lo > .3; // up = flyover, above ground traffic
     for (let a = Math.floor((Math.min(ax, bx) - m) / CELL); a <= Math.floor((Math.max(ax, bx) + m) / CELL); a++)
       for (let b = Math.floor((Math.min(az, bz) - m) / CELL); b <= Math.floor((Math.max(az, bz) + m) / CELL); b++) put(grid, key(a, b), i);
     if (!kind) put(tiles, cellOf((ax + bx) / 2, (az + bz) / 2, TILE), s);
@@ -28,28 +29,32 @@
   // rounded (K = how much), and the pocket enclosed by two dual carriageways is paved as well
   const hit = { d: 0, raw: 0, s: null, px: 0, pz: 0, t: 0 }, K = 13, SEAM = 1.55, cand = [];
   function near(x, z, want) {
-    let n = 0, best = -1, bd = 1e9;
+    let n = 0, best = -1, bd = 1e9, top = -99;
     for (const i of grid.get(cellOf(x, z)) || []) {
       const s = S[i]; if (s.half < 1 || (want && !want(s))) continue;
-      const u = (x - s.ax) * s.ux + (z - s.az) * s.uz, t = u < 0 ? 0 : u > s.L ? s.L : u, dx = x - s.ax - s.ux * t, dz = z - s.az - s.uz * t, d = Math.sqrt(dx * dx + dz * dz) - ((u < 0 && s.ca) || (u > s.L && s.cb) ? Math.min(s.half, 3.6) : s.half);
+      const u = (x - s.ax) * s.ux + (z - s.az) * s.uz, t = u < 0 ? 0 : u > s.L ? s.L : u, y = s.y0 + (s.y1 - s.y0) * t / s.L;
+      if (want === level && Math.abs(y - R.y) > 1.6) continue;
+      const dx = x - s.ax - s.ux * t, dz = z - s.az - s.uz * t, d = Math.sqrt(dx * dx + dz * dz) - ((u < 0 && s.ca) || (u > s.L && s.cb) ? Math.min(s.half, 3.6) : s.half);
+      if (d < -.4 && y > top) top = y;
       if (d > bd + K && d > 12) continue;
-      const c = cand[n] || (cand[n] = {}); c.s = s; c.d = d; c.t = t; c.dx = dx; c.dz = dz; c.in = u > -.6 && u < s.L + .6;
+      const c = cand[n] || (cand[n] = {}); c.s = s; c.d = d; c.y = y; c.t = t; c.dx = dx; c.dz = dz; c.in = u > -.6 && u < s.L + .6;
       if (d < bd) bd = d, best = n; n++;
     }
     hit.d = hit.raw = bd; hit.s = null; if (best < 0) return hit;
-    const a = cand[best], A = a.s; hit.s = A; hit.t = a.t; hit.px = x - a.dx; hit.pz = z - a.dz;
+    const a = cand[best], A = a.s; hit.s = A; hit.y = a.y; hit.top = top > -99 ? top : a.y; /* the surface you would stand on where a ramp overlaps a road */ hit.t = a.t; hit.px = x - a.dx; hit.pz = z - a.dz;
     if (want === isRoute || bd < -3) return hit;
     for (let i = 0; i < n; i++) { // side by side with (almost) no gap: the seam between two roads is not an edge, unless 21G's own divider stands on it
-      const c = cand[i], q = c.s; if (i === best || !c.in || !a.in || a.d + c.d > SEAM || c.dx * a.dx + c.dz * a.dz >= 0 || Math.abs(A.y0 - q.y0) > 1) continue;
+      const c = cand[i], q = c.s; if (i === best || !c.in || !a.in || a.d + c.d > SEAM || c.dx * a.dx + c.dz * a.dz >= 0 || Math.abs(a.y - c.y) > 1) continue;
       if (A.kind && q.kind && A.kind !== q.kind && !route[A.i].open) continue;
       if (Math.abs(A.ux * q.uz - A.uz * q.ux) < .5) { hit.d = -3; return hit }
     }
+    if (a.y > .4 && !A.kind) return hit; // decks have hard edges: no rounded corners up there
     if (bd > 0 && bd < 3.5) { // a scrap of ground with road close by on every side is not an island: pave it
-      const g = []; for (let i = 0; i < n; i++) { const c = cand[i]; if (c.in && c.d < 5.5 && !(A.kind && c.s.kind)) g.push(Math.atan2(c.dz, c.dx)) }
+      const g = []; for (let i = 0; i < n; i++) { const c = cand[i]; if (c.in && c.y < .5 && c.d < 5.5 && !(A.kind && c.s.kind)) g.push(Math.atan2(c.dz, c.dx)) }
       if (g.length > 2) { g.sort((p, q) => p - q); let m = g[0] + PI2 - g.at(-1); for (let i = 1; i < g.length; i++) m = Math.max(m, g[i] - g[i - 1]); if (m < 2.9) { hit.d = -.6; return hit } }
     }
     let b = null, a2 = 1e9, b2 = 1e9;
-    for (let i = 0; i < n; i++) { const c = cand[i], q = c.s; if (!c.in || (A.kind && q.kind)) continue; if (Math.abs(A.ux * q.uz - A.uz * q.ux) > .4 && (!b || c.d < b.d)) b = c }
+    for (let i = 0; i < n; i++) { const c = cand[i], q = c.s; if (!c.in || c.y > .5 || (A.kind && q.kind)) continue; if (Math.abs(A.ux * q.uz - A.uz * q.ux) > .4 && (!b || c.d < b.d)) b = c }
     if (!b || b.d - bd > K) return hit;
     if (a.in) { const h = 1 - (b.d - bd) / K; hit.d = bd - h * h * K / 4 }
     if (bd > 0 && b.d < 9) { // enclosed on all four sides?
@@ -62,7 +67,7 @@
   // nearest road that runs across direction (ux, uz) at this spot
   function crossing(x, z, ux, uz) {
     let bd = 1e9;
-    for (const i of grid.get(cellOf(x, z)) || []) { const s = S[i]; if (s.half < 1 || Math.abs(s.ux * uz - s.uz * ux) < .4 || Math.abs(s.y0) > .3) continue;
+    for (const i of grid.get(cellOf(x, z)) || []) { const s = S[i]; if (s.half < 1 || Math.abs(s.ux * uz - s.uz * ux) < .4 || s.lo > .3) continue;
       const u = (x - s.ax) * s.ux + (z - s.az) * s.uz; if (u < -1 || u > s.L + 1) continue; const d = Math.abs((x - s.ax) * s.uz - (z - s.az) * s.ux) - s.half; if (d < bd) bd = d }
     return bd;
   }
@@ -72,13 +77,13 @@
     const i = Math.floor(x / 16), j = Math.floor(z / 16), k = (i + 8192) * 16384 + j + 8192; let v = zones.get(k); if (v !== undefined) return v;
     const cx = i * 16 + 8, cz = j * 16 + 8, l = []; v = false;
     for (const q of grid.get(cellOf(cx, cz)) || []) {
-      const s = S[q]; if (s.half < 1 || Math.abs(s.y0) > .3) continue; const t = clamp((cx - s.ax) * s.ux + (cz - s.az) * s.uz, 0, s.L);
+      const s = S[q]; if (s.half < 1 || s.lo > .3) continue; const t = clamp((cx - s.ax) * s.ux + (cz - s.az) * s.uz, 0, s.L);
       if (Math.hypot(cx - s.ax - s.ux * t, cz - s.az - s.uz * t) - s.half > 14) continue;
       if (l.some(o => !(o.kind && s.kind) && Math.abs(o.ux * s.uz - o.uz * s.ux) > .4)) { v = true; break } l.push(s);
     }
     zones.set(k, v); return v;
   }
-  const isNew = s => !s.kind, flat = s => !s.kind || Math.abs(s.y0) < .3, isRoute = s => s.kind > 0, level = s => Math.abs(s.y0 - R.y) < 1.5;
+  const isNew = s => !s.kind && !s.up, flat = s => s.lo < .3, isRoute = s => s.kind > 0, level = () => true; // near() itself compares heights for this one
 
   function routePoint(x, z) { // nearest point of the 21G line, any distance
     let b = 0, bd = 1e18;
@@ -100,13 +105,13 @@
       addSeg(p.x, p.z, q.x, q.z, 4.1, 1, o);
       if (Math.hypot(q.bx - p.bx, q.bz - p.bz) < 40) addSeg(p.bx, p.bz, q.bx, q.bz, 4.1, 2, o);
     }
-    const onRoute = (x, z, ux, uz) => { // does this bit of real road coincide with the 21G road the game already has?
-      const h = near(x, z, isRoute); return h.s && h.d < 11 && Math.abs(h.s.ux * ux + h.s.uz * uz) > .94 };
+    const onRoute = (x, z, ux, uz, y) => { // does this bit of real road coincide with the 21G road the game already has?
+      const h = near(x, z, isRoute); return h.s && h.d < 11 && Math.abs(h.y - y) < 1.2 && Math.abs(h.s.ux * ux + h.s.uz * uz) > .94 };
     const mouths = [];
-    D.ways.forEach(([name, one, width, link, f], wi) => {
+    D.ways.forEach(([name, one, width, link, f, hs], wi) => {
       const p = [[f[0] / 10, f[1] / 10]];
       for (let i = 2; i < f.length; i += 2) p.push([p.at(-1)[0] + f[i] / 10, p.at(-1)[1] + f[i + 1] / 10]);
-      const w = { i: wi, name: D.names[name], one, half: width / 2, link, p, cum: [0], gone: [] };
+      const w = { i: wi, name: D.names[name], one, half: width / 2, link, p, cum: [0], gone: [], h: hs?.map(v => v / 10) };
       ways.push(w);
       let prev = null, lost = false, run = null; // run: a stretch between two parts that coincide with 21G
       for (let i = 1; i < p.length; i++) {
@@ -116,8 +121,9 @@
         const k = Math.max(1, Math.ceil(L / step));
         for (let j = 0; j < k; j++) {
           const a = L * j / k, b = L * (j + 1) / k, x0 = ax + ux * a, z0 = az + uz * a, x1 = ax + ux * b, z1 = az + uz * b;
-          if (close && onRoute((x0 + x1) / 2, (z0 + z1) / 2, ux, uz)) {
-            if (run && base + a - run.at < 170 && run.far < 24) { // only a wobble between the real and the game's 21G: not a separate road
+          const ya = w.h ? w.h[i - 1] + (w.h[i] - w.h[i - 1]) * j / k : 0, yb = w.h ? w.h[i - 1] + (w.h[i] - w.h[i - 1]) * (j + 1) / k : 0;
+          if (close && Math.min(ya, yb) < .3 && onRoute((x0 + x1) / 2, (z0 + z1) / 2, ux, uz, (ya + yb) / 2)) { // a road underneath a raised part of 21G is a road of its own
+            if (run && base + a - run.at < 170 && run.far < 24 && !run.segs.some(s => s.up)) { // only a wobble between the real and the game's 21G: not a separate road
               for (const s of run.segs) s.half = .01, w.gone.push([s.at, s.at + s.L]); mouths.length = run.m;
             } else if (prev && !lost) mouths.push([x0, z0, ux, uz, w, 1]);
             run = null;
@@ -125,9 +131,9 @@
           }
           if (lost) run = { at: base + a, m: mouths.length, segs: [], far: 0 }, mouths.push([x0, z0, ux, uz, w, -1]);
           lost = false;
-          prev = addSeg(x0, z0, x1, z1, w.half, 0, { w, at: base + a, first: j === 0, start: i === 1 && j === 0, last: i === p.length - 1 && j === k - 1 });
+          prev = addSeg(x0, z0, x1, z1, w.half, 0, { w, y0: ya, y1: yb, at: base + a, first: j === 0, start: i === 1 && j === 0, last: i === p.length - 1 && j === k - 1 });
           if (run) { const q = near((x0 + x1) / 2, (z0 + z1) / 2, isRoute); prev && run.segs.push(prev); run.far = Math.max(run.far, q.s ? q.d : 99) }
-          if (!close) continue;
+          if (!close || prev?.up) continue;
           const h = near((x0 + x1) / 2, (z0 + z1) / 2, isRoute);
           if (h.s && h.d < 1 && Math.abs(h.s.y0) < .3) mouths.push([(x0 + x1) / 2, (z0 + z1) / 2, ux, uz, w, 0]);
         }
@@ -140,6 +146,13 @@
       if (!(t ? s.last : s.start)) continue; const x = s.ax + s.ux * s.L * t, z = s.az + s.uz * s.L * t, sg = t ? 1 : -1;
       const on = (nodes.get(Math.round(x * 10) + ',' + Math.round(z * 10)) || []).some(([w, i]) => w !== s.w && [1, -1].some(d => { const q = w.p[i + d], o = w.p[i]; if (!q) return false; const L = Math.hypot(q[0] - o[0], q[1] - o[1]) || 1; return ((q[0] - o[0]) * s.ux + (q[1] - o[1]) * s.uz) / L * sg > .8 }));
       if (!on) t ? s.cb = true : s.ca = true;
+    }
+    // flyovers meeting at an angle: a round platform, so a bus can turn from one onto the other
+    for (const [k, list] of nodes) {
+      const h = list[0][0].h?.[list[0][1]] || 0; if (h < .3 || list.length < 2) continue;
+      const dirs = []; let wide = 0; for (const [w, i] of list) { wide = Math.max(wide, w.half); for (const j of [i - 1, i + 1]) if (w.p[j]) dirs.push(Math.atan2(w.p[j][1] - w.p[i][1], w.p[j][0] - w.p[i][0])) }
+      if (!dirs.some(a => dirs.some(b => Math.abs(Math.sin(a - b)) > .42))) continue;
+      const [w, i] = list[0], [x, z] = w.p[i]; addSeg(x - .05, z, x + .05, z, wide + 4, 0, { w: { name: '', i: w.i, half: wide, pad: true }, y0: h, y1: h, joint: true, pad: true, at: 0 });
     }
     trimEnds();
     // openings between the 21G road and the new roads, including the gap in the median
@@ -163,7 +176,7 @@
     for (const c of heads) {
       const found = [], done = new Set();
       for (let a = -80; a <= 80; a += CELL) for (let b = -80; b <= 80; b += CELL) for (const i of grid.get(cellOf(c.x + a, c.z + b)) || []) {
-        const s = S[i]; if (s.kind || s.joint || s.half < 3 || done.has(i)) continue; done.add(i);
+        const s = S[i]; if (s.kind || s.joint || s.up || s.half < 3 || done.has(i)) continue; done.add(i);
         for (const dir of s.w.one ? [1] : [1, -1]) {
           const fx = s.ux * dir, fz = s.uz * dir, mid = s.w.one ? 0 : s.half / 2, x0 = dir > 0 ? s.ax : s.ax + s.ux * s.L, z0 = dir > 0 ? s.az : s.az + s.uz * s.L;
           for (let t = 0; t < s.L; t++) { // where this lane is about to reach the first road running across
@@ -181,7 +194,7 @@
       const lead = stops.find(o => o.ph !== undefined && Math.hypot(o.x - q.x, o.z - q.z) < 60); q.ph = lead ? (Math.abs(Math.sin(q.h - lead.h)) > .7 ? 1 - lead.ph : lead.ph) : 0;
       place: for (const sd of [1, -1]) for (let out = .7; out < 10; out += .7) { // pole on the left kerb, beside the stop line
         const o = (q.half + out) * sd - q.mid, x = q.x + q.fz * o, z = q.z - q.fx * o;
-        if (near(x, z).d > .45) { q.px = x; q.pz = z; break place } }
+        if (near(x, z, flat).d > .45) { q.px = x; q.pz = z; break place } }
       if (q.px === undefined) continue;
       put(sigs, cellOf(q.x, q.z), q); put(poles, cellOf(q.px, q.pz, TILE), q);
     }
@@ -192,7 +205,7 @@
   // out past the far kerb. Cut it back to the middle of the lane, unless another road carries on from there.
   function trimEnds() {
     const lat = (p, x, z) => (x - p.x) * Math.cos(p.h) + (z - p.z) * Math.sin(p.h);
-    const ends = S.filter(s => !s.kind && !s.joint && (s.start || s.last));
+    const ends = S.filter(s => !s.kind && !s.joint && !s.up && (s.start || s.last));
     for (const e of ends) for (const tail of [e.start && 0, e.last && 1]) {
       if (tail !== 0 && tail !== 1) continue; let s = e, a = tail;
       for (let n = 0; n < 3; n++) {
@@ -213,7 +226,7 @@
     const onLine = new Set(); for (const p of route) for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) onLine.add(cellOf(p.x + a * 320, p.z + b * 320, 320));
     const strip = new Set(), zone = new Set(); // strip: 12 m cells touching a new road; zone: 24 m cells where houses may stand
     for (const s of S) {
-      if (s.kind || !onLine.has(cellOf(s.ax, s.az, 320))) continue;
+      if (s.kind || s.up || !onLine.has(cellOf(s.ax, s.az, 320))) continue;
       const r = s.half + 7, q = Math.ceil(r / 12);
       for (let t = 0, L = s.L + 9; t <= L; t += 10) {
         const x = s.ax + s.ux * Math.min(t, s.L), z = s.az + s.uz * Math.min(t, s.L);
@@ -261,10 +274,13 @@
         over(f, (x, z) => { c.add(cellOf(x, z, 8)); return false }); for (const n of c) put(plots, n, f);
       }
     }
+    const decks = new Set(); for (const s of S) if (s.up) for (let t = 0; t <= s.L; t += 6) for (const a of [-8, 0, 8]) for (const b of [-8, 0, 8]) decks.add(cellOf(s.ax + s.ux * t + a, s.az + s.uz * t + b, 8));
+    const isUp = s => s.up, inDeck = (x, y, z) => { if (y < .9 || !decks.has(cellOf(x, z, 8))) return false; const h = near(x, z, isUp); return !!h.s && h.d < .5 && y > h.y - 1.2 && y < h.y + 3.2 };
     const onPlot = (x, z) => (plots.get(cellOf(x, z, 8)) || []).some(f => { const dx = x - f.x, dz = z - f.z; return Math.abs(dx * f.ax + dz * f.az) <= f.w * f.w && Math.abs(dx * f.bx + dz * f.bz) <= f.d * f.d });
     const bad = (x, z) => blocked(x, z) || onPlot(x, z), claim = (x, y, z) => { if (y > 2.6 && y < 60) taken.add(cellOf(x, z, 5)) };
     // 2: clear it all, and note where the remaining buildings stand
     for (const o of solids) { yield; for (let i = 0, m = o.instanceMatrix.array; i < m.length; i += 16) {
+      if (inDeck(m[i + 12], m[i + 13], m[i + 14])) { m.fill(0, i, i + 12); o.instanceMatrix.needsUpdate = true; continue }
       if (!zone.has(cellOf(m[i + 12], m[i + 14], 24))) continue;
       const f = foot(o.geometry.boundingBox, m, i), low = f.y - f.h / 2 < 5.5, long = Math.max(Math.hypot(f.ax, f.az), Math.hypot(f.bx, f.bz)) > 30;
       if (onPlot(f.x, f.z) || (low && f.y + f.h / 2 > .035 && (long ? blocked(f.x, f.z) : over(f, blocked)))) m.fill(0, i, i + 12), o.instanceMatrix.needsUpdate = true;
@@ -275,10 +291,11 @@
       for (let i = 0; i + 2 < N; i += 3) {
         const A = (ix ? ix[i] : i) * 3, B = (ix ? ix[i + 1] : i + 1) * 3, C = (ix ? ix[i + 2] : i + 2) * 3;
         const top = Math.max(a[A + 1], a[B + 1], a[C + 1]), low = Math.min(a[A + 1], a[B + 1], a[C + 1]);
-        if (top < .035 || !zone.has(cellOf(a[A], a[A + 2], 24))) continue;
+        const cut1 = top > .9 && inDeck((a[A] + a[B] + a[C]) / 3, (a[A + 1] + a[B + 1] + a[C + 1]) / 3, (a[A + 2] + a[B + 2] + a[C + 2]) / 3);
+        if (!cut1 && (top < .035 || !zone.has(cellOf(a[A], a[A + 2], 24)))) continue;
         const mx = (a[A] + a[B] + a[C]) / 3, mz = (a[A + 2] + a[B + 2] + a[C + 2]) / 3, reach = Math.abs(a[A] - mx) + Math.abs(a[A + 2] - mz);
-        let hit = false;
-        if (reach < 60) {
+        let hit = cut1;
+        if (!hit && reach < 60) {
           hit = onPlot(mx, mz);
           const close = strip.has(cellOf(mx, mz, 12)) || strip.has(cellOf(a[A], a[A + 2], 12)) || strip.has(cellOf(a[B], a[B + 2], 12)) || strip.has(cellOf(a[C], a[C + 2], 12));
           if (!hit && low < 5.5 && close) for (const [P, Q] of [[A, B], [B, C], [C, A]]) { // along each edge, so long walls are caught as well
@@ -306,7 +323,7 @@
     for (const o of solids) { yield; const b = o.geometry.boundingBox, H = (b.max.y - b.min.y) / 2; for (let i = 0, m = o.instanceMatrix.array; i < m.length; i += 16) { if (!mid.has(cellOf1(m[i + 12], m[i + 14])) || !(m[i + 1] || m[i + 5] || m[i + 9])) continue; const h = H * Math.hypot(m[i + 4], m[i + 5], m[i + 6]); note(m[i + 12], m[i + 14], m[i + 13] + h, m[i + 13] - h) } }
     for (const o of meshes) { if (o.geometry.index) continue; yield; const a = o.geometry.attributes.position.array; for (let i = 0; i < a.length; i += 9) if (mid.has(cellOf1(a[i], a[i + 2]))) note((a[i] + a[i + 3] + a[i + 6]) / 3, (a[i + 2] + a[i + 5] + a[i + 8]) / 3, Math.max(a[i + 1], a[i + 4], a[i + 7]), Math.min(a[i + 1], a[i + 4], a[i + 7])) }
     route.forEach((p, i) => p.open = !stands.has(i));
-    R.block = blocked; R.bare = bad; R.route = route; R.scenery = [solids, meshes]; R.cleared = [...new Set([...plots.values()].flat())].length;
+    R.block = blocked; R.bare = bad; R.route = route; R.scenery = [solids, meshes]; yield* planDirections(); R.cleared = [...new Set([...plots.values()].flat())].length;
   }
 
   // ---------- signs ----------
@@ -315,7 +332,7 @@
     const sideOf = (s, t, dir) => { // left kerb of the road, for a driver heading along it (dir -1 = the other way)
       const ux = s.ux * dir, uz = s.uz * dir, o = s.half + 1.2; return [s.ax + s.ux * t + uz * o, s.az + s.uz * t - ux * o, Math.atan2(ux, -uz)] };
     const free = (x, z) => near(x, z).d > .6;
-    const around = (x, z, r) => { const out = new Set(); for (let a = -r; a <= r; a += CELL) for (let b = -r; b <= r; b += CELL) for (const i of grid.get(cellOf(x + a, z + b)) || []) if (!S[i].kind && !S[i].joint) out.add(S[i]); return out };
+    const around = (x, z, r) => { const out = new Set(); for (let a = -r; a <= r; a += CELL) for (let b = -r; b <= r; b += CELL) for (const i of grid.get(cellOf(x + a, z + b)) || []) if (!S[i].kind && !S[i].joint && !S[i].up) out.add(S[i]); return out };
     R.places = D.places.map(([name, kind, x, z, ta]) => ({ name, kind, x: x / 10, z: z / 10, ta }));
     for (const p of R.places) {
       if (p.kind === 1) { // junction: a board on every approach
@@ -335,7 +352,7 @@
     }
     const last = new Map(); // street-name plates, one per road every 700 m
     for (const s of S) {
-      if (s.kind || s.joint || s.half < 1 || !s.w.name || s.L < 8) continue;
+      if (s.kind || s.joint || s.up || s.half < 1 || !s.w.name || s.L < 8) continue;
       const near21 = (last.get(s.w.name) || []); if (near21.some(q => Math.hypot(q[0] - s.ax, q[1] - s.az) < 700)) continue;
       const [x, z, h] = sideOf(s, s.L / 2, 1); if (!free(x, z)) continue;
       near21.push([s.ax, s.az]); last.set(s.w.name, near21); slot(x, z, { h, text: s.w.name, street: true });
@@ -346,7 +363,66 @@
       if (near(q.pos[0], q.pos[2]).d > .6 && Math.abs(q.pos[1]) < .3) slot(q.pos[0], q.pos[2], { h: q.yaw, text: (far < 0 ? '← ' : '') + m.name + (far < 0 ? '' : ' →'), big: true, turn: true });
     }
   }
+  // Direction boards: before every fork around Kathipara, which way leads to the airport, Guindy, Vadapalani, ...
+  // Found by searching the shortest drivable way (one-way streets included) from each destination backwards.
+  function* planDirections() {
+    const hub = R.places.find(p => p.name === 'Kathipara Junction'); if (!hub) return;
+    const stop = n => { const t = G.stops.find(q => q[1] === n); if (!t) return null; const p = G.Ue(t[0], 0, 0).pos; return { x: p[0], z: p[2] } }, place = n => R.places.find(p => p.name === n);
+    const goals = [['✈ Airport', stop('Chennai Airport Metro')], ['Tambaram', stop('Tambaram West Bus Stand')], ['Guindy', stop('Guindy Metro')], ['Anna Salai', place('Little Mount Junction')], ['Vadapalani', place('Vadapalani Signal')], ['Koyambedu', place('Koyambedu Interchange')], ['Porur', place('Porur Junction')]].filter(g => g[1]);
+    if (goals[0]) R.places.push({ name: 'Chennai Airport', kind: 1, x: goals[0][1].x, z: goals[0][1].z, ta: '' });
+    const id = p => Math.round(p[0] * 10) + ',' + Math.round(p[1] * 10), back = new Map(), next = new Map(); let c = 0;
+    for (const w of ways) { // links between points, in the directions you may drive
+      if (++c % 200 === 0) yield;
+      const k = w.p.map(id);
+      for (let i = 1; i < k.length; i++) { const L = w.cum[i] - w.cum[i - 1]; put(back, k[i], [k[i - 1], L]); put(next, k[i - 1], [k[i], L, w, i, 1]); if (!w.one) put(back, k[i - 1], [k[i], L]), put(next, k[i], [k[i - 1], L, w, i - 1, -1]) }
+    }
+    const far = [];
+    for (const [, g] of goals) { // distance to this destination from everywhere
+      const d = new Map(), heap = [], push = (v, k) => { let i = heap.push([v, k]) - 1; while (i) { const q = (i - 1) >> 1; if (heap[q][0] <= heap[i][0]) break; [heap[q], heap[i]] = [heap[i], heap[q]]; i = q } };
+      const pop = () => { const t = heap[0], e = heap.pop(); if (heap.length) { heap[0] = e; for (let i = 0; ;) { let m = i; for (const q of [2 * i + 1, 2 * i + 2]) if (q < heap.length && heap[q][0] < heap[m][0]) m = q; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m } } return t };
+      for (const w of ways) if (Math.hypot(w.p[0][0] - g.x, w.p[0][1] - g.z) < w.L + 60) w.p.forEach(p => { if (Math.hypot(p[0] - g.x, p[1] - g.z) < 55) d.set(id(p), 0), push(0, id(p)) });
+      let n = 0; while (heap.length) { const [v, k] = pop(); if (v > d.get(k)) continue; if (++n % 800 === 0) yield; for (const [q, L] of back.get(k) || []) if (v + L < (d.get(q) ?? 1e9)) d.set(q, v + L), push(v + L, q) }
+      far.push(d);
+    }
+    const boardsAt = [];
+    for (const w of ways) {
+      if (Math.hypot(w.p[0][0] - hub.x, w.p[0][1] - hub.z) > 1500 + w.L) continue; yield;
+      for (const dir of w.one ? [1] : [1, -1]) for (let i = dir > 0 ? 1 : w.p.length - 2; w.p[i]; i += dir) {
+        const at = w.p[i], from = w.p[i - dir], k = id(at); if (Math.hypot(at[0] - hub.x, at[1] - hub.z) > 1500) continue;
+        const seen = new Set(), opts = (next.get(k) || []).filter(o => o[0] !== id(from) && !seen.has(o[0]) && seen.add(o[0])); if (opts.length < 2) continue;
+        const h = Math.atan2(at[0] - from[0], -(at[1] - from[1])), lines = [];
+        for (const o of opts) { // look 25 m down each branch for its real direction
+          let q = o[3], L = 0; const W = o[2]; while (W.p[q + o[4]] && L < 25) L += Math.abs(W.cum[q + o[4]] - W.cum[q]), q += o[4];
+          o.turn = wrap(Math.atan2(W.p[q][0] - at[0], -(W.p[q][1] - at[1])) - h); o.to = [] }
+        goals.forEach((g, n) => { let b = null, bd = 1e9; for (const o of opts) { const v = (far[n].get(o[0]) ?? 1e9) + o[1]; if (v < bd) bd = v, b = o } if (b && bd < 3e4 && Math.abs(b.turn) < 2.4) b.to.push([g[0], bd]) });
+        const used = opts.filter(o => o.to.length); if (!used.length || (used.length === 1 && Math.abs(used[0].turn) < .35 && opts.length < 3)) continue;
+        used.sort((a, b) => a.turn - b.turn); const mid = used.reduce((a, b) => Math.abs(b.turn) < Math.abs(a.turn) ? b : a);
+        for (const o of used) { o.to.sort((a, b) => /Airport/.test(b[0]) - /Airport/.test(a[0]) || a[1] - b[1]); lines.push([o === mid && Math.abs(o.turn) < .5 ? '↑' : o.turn < 0 ? (o.turn < -.9 ? '←' : '↖') : o.turn > .9 ? '→' : '↗', o.to.slice(0, 3).map(t => t[0]).join(' · ')]) }
+        // stand the board about 45 m before the fork, on the left
+        let b = 45, j = i - dir, len = Math.abs(w.cum[i] - w.cum[j]); while (len < b && w.p[j - dir]) j -= dir, len += Math.abs(w.cum[j + dir] - w.cum[j]);
+        b = Math.min(b, len - 1); if (b < 10) continue; const d = w.cum[i] - b * dir, [x0, z0, ux, uz, y] = posOn(w, d), fx = ux * dir, fz = uz * dir, H = Math.atan2(fx, -fz); let x, z, Y = y;
+        if (w.gone.some(q => d >= q[0] - 1 && d <= q[1] + 1)) { // along 21G: beside the carriageway the game has
+          const q = routePoint(x0, z0), along = Math.cos(q.h - H); if (Math.abs(along) < .7) continue; const e = G.Ue(q.s, along > 0 ? -9.2 : 9.6, 0, along < 0).pos; [x, Y, z] = e;
+        } else { const o = w.half + 1.2; x = x0 + fz * o; z = z0 - fx * o }
+        const text = lines.map(l => l.join(' ')).join('|'); if (boardsAt.some(q => Math.hypot(q[0] - x, q[1] - z) < 70 && Math.cos(q[2] - H) > .8)) continue;
+        const cover = near(x, z, s => s.up && (s.y0 + s.y1) / 2 > Y + 3); boardsAt.push([x, z, H, text]); slot(x, z, { h: H, y: Y, lines, low: !!cover.s && cover.d < 7 });
+      }
+    }
+    R.directions = boardsAt;
+  }
+  function directionMesh(o, solid) {
+    const n = o.lines.length, w = 8.6, h = .4 + n * 1.05, base = (o.y || 0) + (o.low ? 1.9 : 5.1), y = base + h / 2;
+    const c = document.createElement('canvas'); c.width = 768; c.height = Math.round(768 * h / w); const g = c.getContext('2d'), W = c.width, H = c.height, row = (H - 30) / n;
+    g.fillStyle = '#0a4f9e'; g.fillRect(0, 0, W, H); g.strokeStyle = '#fff'; g.lineWidth = 6; g.strokeRect(9, 9, W - 18, H - 18); g.fillStyle = '#fff'; g.textBaseline = 'middle';
+    o.lines.forEach(([arrow, text], i) => { const v = 15 + row * (i + .5); g.textAlign = 'center'; g.font = '900 80px Arial,sans-serif'; g.fillText(arrow, 62, v); g.textAlign = 'left'; let size = 72; do g.font = `800 ${size}px Arial,sans-serif`; while (g.measureText(text).width > W - 140 && --size > 16); g.fillText(text, 116, v + 2); if (i) g.fillRect(24, 15 + row * i - 1, W - 48, 2) });
+    const map = new G.Tex(c); map.colorSpace = G.srgb; const m = new G.Mesh(new G.Plane(w, h), new G.Basic({ map }));
+    const fx = Math.sin(o.h), fz = -Math.cos(o.h), lx = fz, lz = -fx, out = o.low ? w / 2 + .3 : -w / 2 + 1.1, X = o.x + lx * out, Z = o.z + lz * out;
+    m.position.set(X - fx * .08, y, Z - fz * .08); m.rotation.y = -o.h; solid.shape([X, y, Z], [w, h, .08], 0x5f6a72, -o.h);
+    for (const k of o.low ? [-.42, .42] : [.46]) solid.shape([X + lx * k * w, ((o.y || 0) + y) / 2, Z + lz * k * w], [.24, y - (o.y || 0) + h * .8, .24], 0x59636b, -o.h);
+    return m;
+  }
   function signMesh(o, solid) {
+    if (o.lines) return directionMesh(o, solid);
     const w = o.street ? 2.6 : o.big ? 5.2 : 3.6, h = o.street ? .55 : o.big ? 1.7 : 1.2, y = o.street ? 2.7 : o.big ? 5.4 : 3.2;
     const c = document.createElement('canvas'); c.width = o.street ? 256 : 384; c.height = Math.round(c.width * h / w);
     const g = c.getContext('2d'), W = c.width, H = c.height;
@@ -396,7 +472,7 @@
   function planHouses(k, segs) { // decided once per tile, so rebuilding a tile gives the same street
     const out = [], r = rnd(k | 0);
     for (const s of segs) {
-      if (s.joint || s.w.link || s.half < 1) continue;
+      if (s.joint || s.up || s.w.link || s.half < 1) continue;
       for (const side of [-1, 1]) for (let t = r() * 5; t < s.L - 3;) {
         const w = 7 + r() * 8, dep = 7 + r() * 6, off = s.half + 2.6 + r() * 1.8 + dep / 2, mid = t + w / 2; t += w + (r() < .25 ? 5 + r() * 9 : .5);
         const cx = s.ax + s.ux * mid - s.uz * side * off, cz = s.az + s.uz * mid + s.ux * side * off, cells = []; let ok = true;
@@ -437,6 +513,38 @@
       if (lo < 0 && e.length === 2) solid.quad([e[0][0], 0, e[0][1]], [e[1][0], 0, e[1][1]], [e[1][0], .17, e[1][1]], [e[0][0], .17, e[0][1]], KERB[Math.floor((e[0][0] + e[0][1]) / 3) & 1]);
     }
   }
+  const STONE = 0xc9bfae, PALE = 0xe9e1cf;
+  function deck(s, at, solid, road) { // one stretch of flyover: surface, side walls, underside, pillars
+    if (s.pad) {
+      const h = s.y0 + .075, n = 20, pt = (a, r, y) => [s.ax + Math.cos(a) * r, y, s.az + Math.sin(a) * r];
+      for (let i = 0; i < n; i++) {
+        const a = -i * PI2 / n, b = -(i + 1) * PI2 / n, m = (a + b) / 2, uv = q => [Math.cos(q) * s.half / 4, Math.sin(q) * s.half / 4], o = pt(m, s.half + .5, 0);
+        road.triangle([s.ax, h, s.az], pt(a, s.half, h), pt(b, s.half, h), 0xffffff, 0, [[0, 0], uv(a), uv(b)]);
+        if (near(o[0], o[2], q => q !== s && !q.kind && Math.abs((q.y0 + q.y1) / 2 - s.y0) < 1.5).d < .2) continue;
+        const y = s.y0 < 2.7 ? -.15 : s.y0 - .95; solid.quad(pt(a, s.half + .2, y), pt(b, s.half + .2, y), pt(b, s.half + .2, h), pt(a, s.half + .2, h), STONE);
+        solid.beam(pt(a, s.half + .13, s.y0 + .45), pt(b, s.half + .13, s.y0 + .45), .28, .95, PALE);
+      }
+      if (s.y0 >= 2.7) for (let i = 0; i < n; i++) solid.triangle([s.ax, s.y0 - .95, s.az], pt(i * PI2 / n, s.half, s.y0 - .95), pt((i + 1) * PI2 / n, s.half, s.y0 - .95), 0x9a9082);
+      return;
+    }
+    const { L, half } = s, hi = Math.max(s.y0, s.y1), mid = (s.y0 + s.y1) / 2, e = half + .28;
+    if (s.up) road.quad(at(0, -half, .07), at(0, half, .07), at(L, half, .07), at(L, -half, .07), 0xffffff, 0, [[-half / 4, 0], [half / 4, 0], [half / 4, L / 4], [-half / 4, L / 4]]);
+    const low = t => { const p = at(t, 0, 0); return hi < 2.7 ? -.15 - p[1] : -.95 }; // ramps are solid down to the ground
+    if (hi >= 2.7) solid.quad(at(0, e, -.95), at(0, -e, -.95), at(L, -e, -.95), at(L, e, -.95), 0x9a9082);
+    for (const sd of [-1, 1]) {
+      solid.quad(at(0, sd * e, low(0)), at(L, sd * e, low(L)), at(L, sd * e, .06), at(0, sd * e, .06), STONE);
+      const p = at(L / 2, sd * (half + .7), 0), q = near(p[0], p[2], o => o.w !== s.w && !o.kind && Math.abs((o.y0 + o.y1) / 2 - mid) < 1.5);
+      if (q.d < .5 || !s.up) continue; // another ramp joins here
+      solid.beam(at(0, sd * (half + .13), .45), at(L, sd * (half + .13), .45), .28, .95, PALE);
+      solid.beam(at(0, sd * (half + .13), .97), at(L, sd * (half + .13), .97), .36, .1, Math.round(s.at / 11) & 1 ? 0xf0c31d : 0x23272b);
+      solid.quad(at(0, sd * (half - .34), .1), at(0, sd * (half - .2), .1), at(L, sd * (half - .2), .1), at(L, sd * (half - .34), .1), 0xe9e6da);
+    }
+    if (s.up && Math.round(s.at / 11) % 2 === 0) solid.quad(at(1, -.08, .1), at(1, .08, .1), at(Math.min(L, 5), .08, .1), at(Math.min(L, 5), -.08, .1), 0xf3f0e2);
+    if (hi >= 2.7 && Math.floor(s.at / 32) !== Math.floor((s.at + L) / 32)) { // a pillar every 32 m, but never on a road below
+      const c = at(L / 2, 0, 0), g = near(c[0], c[2], o => (o.y0 + o.y1) / 2 < mid - 2);
+      if (!g.s || g.d > 1.3) solid.shape([c[0], (c[1] - .95) / 2 - .1, c[2]], [1.7, c[1] - .95, 1.7], STONE, 0, 'column'), solid.beam(at(L / 2, -half * .8, -1.35), at(L / 2, half * .8, -1.35), 1.5, .8, STONE);
+    }
+  }
   function buildTile(k, ti, tj) {
     const segs = tiles.get(k) || [], signs = boards.get(k) || [], g = new G.Group(), own = [];
     const road = new G.Batch((_, u, v) => [u, v]), solid = new G.Batch(), face = new G.Batch((_, u, v) => [u, v]), green = new G.Batch((_, u, v) => [u, v]), bulbs = lamps.map(() => new G.Batch());
@@ -449,16 +557,17 @@
     for (let a = 0; a < 10; a++) for (let b = 0; b < 10; b++) { const x = ti * TILE + a * 16, z = tj * TILE + b * 16; if (inZone(x + 8, z + 8)) junction(x, z, road, solid) }
     for (const s of segs) {
       const { ax, az, ux, uz, L, half } = s, y = .065 + (s.w.i % 4) * .003, nx = -uz, nz = ux; // n = right-hand side
-      const at = (t, o, yy = y) => [ax + ux * t + nx * o, yy, az + uz * t + nz * o];
+      const at = (t, o, yy = y) => [ax + ux * t + nx * o, yy + s.y0 + (s.y1 - s.y0) * t / L, az + uz * t + nz * o];
+      if (s.y0 > .3 || s.y1 > .3) { if (half > 1) deck(s, at, solid, road); if (s.up || half < 1) continue }
       const flat = (t0, t1, o0, o1, yy, col, bt = road) => bt.quad(at(t0, o0, yy), at(t0, o1, yy), at(t1, o1, yy), at(t1, o0, yy), col, 0, [[o0 / 4, t0 / 4], [o1 / 4, t0 / 4], [o1 / 4, t1 / 4], [o0 / 4, t1 / 4]]);
       const inJ = t => inZone(ax + ux * t, az + uz * t); if (half < 1) continue; // trimmed away
-      if (!(inJ(0) && inJ(L / 2) && inJ(L))) flat(0, L, -half, half, y, 0xffffff);
+      if (s.y0 + s.y1 > .1 || !(inJ(0) && inJ(L / 2) && inJ(L))) flat(0, L, -half, half, y, 0xffffff);
       if ((s.first || s.last) && !s.joint && !inJ(s.last ? L : 0)) for (const e of s.last && s.first ? [0, L] : [s.last ? L : 0]) for (let i = 0; i < 8; i++) { // round the joints
         const p = a => [ax + ux * e + Math.cos(a) * half, y - .002, az + uz * e + Math.sin(a) * half], c = at(e, 0, y - .002);
         road.triangle(c, p(-i * Math.PI / 4), p(-(i + 1) * Math.PI / 4), 0xffffff, 0, [[0, 0], [half / 4, 0], [half / 4, half / 4]]);
       }
       if (s.joint) continue;
-      const other = q => q.w !== s.w;
+      const other = q => q.w !== s.w && !q.up;
       for (let t = 0; t < L - .5; t += 4) {
         const e = Math.min(L, t + 4), m = (t + e) / 2, c = at(m, 0), n = Math.round((s.at + t) / 4);
         if (n % 2 === 0 && crossing(c[0], c[2], ux, uz) > 5 && near(c[0], c[2], other).d > -2) flat(t, e, -.08, .08, .11, 0xf3f0e2, solid);
@@ -538,10 +647,10 @@
 
   // ---------- traffic on the new roads ----------
   const cars = [], MAXC = 44; let shade = null;
-  const posOn = (w, d) => { let i = 1; while (i < w.cum.length - 1 && w.cum[i] < d) i++; const [ax, az] = w.p[i - 1], [bx, bz] = w.p[i], L = w.cum[i] - w.cum[i - 1] || 1, t = (d - w.cum[i - 1]) / L; return [ax + (bx - ax) * t, az + (bz - az) * t, (bx - ax) / L, (bz - az) / L, i] };
+  const posOn = (w, d) => { let i = 1; while (i < w.cum.length - 1 && w.cum[i] < d) i++; const [ax, az] = w.p[i - 1], [bx, bz] = w.p[i], L = w.cum[i] - w.cum[i - 1] || 1, t = (d - w.cum[i - 1]) / L; return [ax + (bx - ax) * t, az + (bz - az) * t, (bx - ax) / L, (bz - az) / L, w.h ? w.h[i - 1] + (w.h[i] - w.h[i - 1]) * t : 0, w.h ? (w.h[i] - w.h[i - 1]) / L : 0] };
   function place(c) {
-    const [x, z, ux, uz] = posOn(c.w, c.d), fx = ux * c.dir, fz = uz * c.dir, o = c.w.one ? c.lane * c.w.half * .48 : -c.w.half * (.5 + .12 * c.lane);
-    c.tx = x - fz * o; c.tz = z + fx * o; c.th = Math.atan2(fx, -fz);
+    const [x, z, ux, uz, y, up] = posOn(c.w, c.d), fx = ux * c.dir, fz = uz * c.dir, o = c.w.one ? c.lane * c.w.half * .48 : -c.w.half * (.5 + .12 * c.lane);
+    c.tx = x - fz * o; c.tz = z + fx * o; c.th = Math.atan2(fx, -fz); c.ty = y; c.up = up * c.dir;
   }
   function spawn(c) {
     const b = G.bus.position, a = Math.random() * PI2, q = 95 + Math.random() * 190, near21 = (tiles.get(cellOf(b.x + Math.cos(a) * q, b.z + Math.sin(a) * q, TILE)) || []).filter(s => !s.joint && s.half > 1);
@@ -549,7 +658,7 @@
     const s = near21[Math.random() * near21.length | 0]; if (Math.hypot(s.ax - b.x, s.az - b.z) < 85) return false;
     Object.assign(c, { w: s.w, d: s.at + s.L / 2, dir: s.w.one || Math.random() < .5 ? 1 : -1, lane: Math.random() < .5 ? -1 : 1, v: 7, stuck: 0, idle: 0, err: 0, bend: 0, free: 0, cruise: 8 + Math.random() * 6 });
     place(c); if (cars.some(k => k !== c && k.g.visible && Math.hypot(k.x - c.tx, k.z - c.tz) < 11)) return false;
-    c.x = c.tx; c.z = c.tz; c.h = c.th; return c.g.visible = true;
+    c.x = c.tx; c.z = c.tz; c.h = c.th; c.y = c.ty; c.tip = 0; return c.g.visible = true;
   }
   function turnOff(c) { // end of this piece of road: carry on along one that meets it
     const p = c.dir > 0 ? c.w.p.at(-1) : c.w.p[0], opts = [];
@@ -573,21 +682,21 @@
       if (i >= want) { c.g.visible = false; c.x = 1e6; return }
       if (!c.g.visible) { if (Math.random() < .3) spawn(c); if (!c.g.visible) { c.x = 1e6; return } }
       const fx = Math.sin(c.h), fz = -Math.cos(c.h); let gap = 60, lead = 99, who = 0;
-      for (const [px, pz] of busPts) { const f = (px - c.x) * fx + (pz - c.z) * fz, l = Math.abs((pz - c.z) * fx - (px - c.x) * fz); if (f > 0 && l < 2 + c.wide / 2 && f - c.len / 2 - 1.8 < gap) gap = f - c.len / 2 - 1.8, lead = 0, who = 1 }
+      if (Math.abs(b.y - c.y) < 2) for (const [px, pz] of busPts) { const f = (px - c.x) * fx + (pz - c.z) * fz, l = Math.abs((pz - c.z) * fx - (px - c.x) * fz); if (f > 0 && l < 2 + c.wide / 2 && f - c.len / 2 - 1.8 < gap) gap = f - c.len / 2 - 1.8, lead = 0, who = 1 }
       const far = Math.hypot(c.x - b.x, c.z - b.z);
       for (const k of cars) {
-        if (k === c || !k.g.visible) continue;
+        if (k === c || !k.g.visible || Math.abs(k.y - c.y) > 2) continue;
         const same = Math.cos(k.h - c.h) > .7; if (c.free > 0 && !same) continue; // when freeing a jam, only squeeze past crossing cars
         if (far > 45 && Math.abs(k.x - c.x) < 2 && Math.abs(k.z - c.z) < 2) { c.g.visible = false; return }
         const f = (k.x - c.x) * fx + (k.z - c.z) * fz, l = Math.abs((k.z - c.z) * fx - (k.x - c.x) * fz);
         if (f > 0 && f < 45 && l < (c.wide + k.wide) / 2 + .3 && Math.cos(k.h - c.h) > -.3) { const q = f - (c.len + k.len) / 2; if (q < gap) gap = q, lead = k.v * Math.max(0, Math.cos(k.h - c.h)), who = 2 }
       }
-      for (let q = 0; q < 54; q += 18) for (const s of sigs.get(cellOf(c.x + fx * q, c.z + fz * q)) || []) {
+      if (c.y < 1.5) for (let q = 0; q < 54; q += 18) for (const s of sigs.get(cellOf(c.x + fx * q, c.z + fz * q)) || []) {
         if (Math.cos(s.h - c.h) < .8) continue; const ph = light(s.ph); if (ph === 'green') continue;
         const f = (s.x - c.x) * fx + (s.z - c.z) * fz - 1 - c.len / 2, l = Math.abs((s.z - c.z) * fx - (s.x - c.x) * fz);
         if (l < s.half + 1.5 && f > -1.5 && f < gap && (ph === 'red' || f > c.v * 1.6)) gap = f, lead = 0, who = 3;
       }
-      if (near21 && far < 200) { // 21G ahead: wait for a gap in its traffic
+      if (near21 && far < 200 && c.y < 1.5) { // 21G ahead: wait for a gap in its traffic
         const at = (q, out) => near(c.x + fx * q, c.z + fz * q, isRoute).d < out;
         if (!at(0, 1)) for (let q = c.len / 2 + 1; q < c.len / 2 + 13; q += 3) if (at(q, .3)) {
           const X = c.x + fx * (q + 5), Z = c.z + fz * (q + 5); let busy = R.on && Math.hypot(R.x - X, R.z - Z) < 17;
@@ -614,7 +723,8 @@
       c.bend = (c.bend || 0) + (bend - (c.bend || 0)) * (1 - Math.exp(-6 * dt)); // the steering wheel takes a moment to turn
       c.h = wrap(c.h + c.bend * m); rx += Math.sin(c.h) * m; rz -= Math.cos(c.h) * m;
       c.x = rx + Math.sin(c.h) * base; c.z = rz - Math.cos(c.h) * base;
-      c.g.position.set(c.x, .08, c.z); c.g.rotation.set(0, -c.h, 0); if (c.brakes) c.brakes.visible = c.brake; if (c.blink) c.blink.visible = false;
+      c.y += (c.ty - c.up * look * .6 - c.y) * (1 - Math.exp(-5 * dt)); c.tip += (Math.atan(c.up) - c.tip) * (1 - Math.exp(-4 * dt)); // the aim point is ahead, so take the height back to the car
+      c.g.position.set(c.x, Math.max(0, c.y) + .08, c.z); c.g.rotation.set(c.tip, -c.h, 0, 'YXZ'); if (c.brakes) c.brakes.visible = c.brake; if (c.blink) c.blink.visible = false;
     });
   }
 
@@ -624,7 +734,7 @@
     const lead = n.x + Math.sin(n.yaw) * 5.6 + side * 1.9; if (lead > -8.05 && lead < .1) return false; // still inside our own carriageway
     const q = G.Ue(n.s, n.x, 0), h = q.yaw + n.yaw, fx = Math.sin(h), fz = -Math.cos(h), y = R.y; R.y = q.pos[1];
     const open = near(q.pos[0] + fx * 5.6 - fz * side * 1.9, q.pos[2] + fz * 5.6 + fx * side * 1.9, level).d < -.25; R.y = y; if (!open) return false;
-    Object.assign(R, { on: true, x: q.pos[0], z: q.pos[2], y: q.pos[1], h, since: 0 }); n.cool = Math.max(n.cool, .2); n.guide = false;
+    Object.assign(R, { on: true, x: q.pos[0], z: q.pos[2], y: q.pos[1], h, since: 0, good: null, lost: 0, over: 9 }); n.cool = Math.max(n.cool, .2); n.guide = false;
     return true;
   }
   function leave(n, q) { // lined up with 21G again: hand the bus back to the normal game
@@ -633,11 +743,11 @@
   }
   function freeRide() { // new drive that begins on Arcot Road, just before Vadapalani Signal
     const p = R.places.find(p => p.name === 'Vadapalani Signal'); let b = null, bd = 1e9;
-    for (const s of S) { if (s.kind || s.joint || s.w.link || s.half < 4) continue; const dx = p.x - s.ax, dz = p.z - s.az, d = Math.hypot(dx, dz), e = Math.abs(d - 85) + (/Arcot/.test(s.w.name) ? 0 : 200); if (d > 50 && (dx * s.ux + dz * s.uz) / d > .93 && e < bd) bd = e, b = s }
+    for (const s of S) { if (s.kind || s.joint || s.up || s.w.link || s.half < 3.4) continue; const dx = p.x - s.ax, dz = p.z - s.az, d = Math.hypot(dx, dz), e = Math.abs(d - 85) + (/Arcot/.test(s.w.name) ? 0 : 200); if (d > 50 && (dx * s.ux + dz * s.uz) / d > .93 && e < bd) bd = e, b = s }
     const o = b.w.one ? 0 : b.half / 2; R.pending = [b.ax + b.uz * o, b.az - b.ux * o, Math.atan2(b.ux, -b.uz)]; n0 = null;
     document.getElementById('start').click();
   }
-  function go(x, z, h) { Object.assign(R, { on: true, x, z, h, y: 0, since: 0 }); if (n0) n0.v = 0 }
+  function go(x, z, h, y = .06) { Object.assign(R, { on: true, x, z, h, y, since: 0, good: null, lost: 0, over: 9 }); if (n0) n0.v = 0 }
 
   function step(n, e, t, w) {
     world = w; if (n !== n0) { n0 = n; R.on = false; if (R.pending && !n.duty && !n.eve) go(...R.pending); R.pending = null }
@@ -654,29 +764,49 @@
     const ox = R.x, oz = R.z, oh = R.h;
     R.h = wrap(R.h + Math.tan(n.steer) * n.v * t / 5.8);
     R.x += Math.sin(R.h) * n.v * t; R.z -= Math.cos(R.h) * n.v * t;
-    // keep nose, middle and tail on the road: they slide along the kerb instead of stopping
-    const fx = Math.sin(R.h), fz = -Math.cos(R.h), move = Math.sign(n.v); let turn = 0, mx = 0, mz = 0, side = 0;
-    for (const k of [4.6, 0, -4.6]) {
-      const px = R.x + fx * k, pz = R.z + fz * k, q = near(px, pz, level), d = q.s ? q.d + 1.25 : 0;
-      if (d <= 0) continue;
-      const L = Math.hypot(q.px - px, q.pz - pz) || 1, cx = (q.px - px) / L * d, cz = (q.pz - pz) / L * d, lat = cz * fx - cx * fz;
-      mx += cx * .5; mz += cz * .5; turn += lat * k / 21; side = -Math.sign(lat);
-      if (n.v && k * move > 0 && (cx * fx + cz * fz) * move < -.75 * d) n.v = clamp(n.v, -1, 1); // nose against the edge: crawl, so it can still pivot round
+    // the bus stays on the road: nose, middle and tail are pushed back over the kerb line, and a move that would still
+    // leave the road becomes a slide along it. Kerbs never stop the bus, but nothing gets past them either
+    const move = Math.sign(n.v), was = R.over ?? 9; let touch = false;
+    const over = () => { let m = -9; for (const k of [4.6, 0, -4.6]) { const q = near(R.x + Math.sin(R.h) * k, R.z - Math.cos(R.h) * k, level); m = Math.max(m, q.s ? q.d + 1.25 : 9) } return m };
+    for (let pass = 0; pass < (Math.abs(n.v) > 6 ? 3 : 1); pass++) { // firmer at speed, gentle when manoeuvring
+      const fx = Math.sin(R.h), fz = -Math.cos(R.h); let turn = 0, mx = 0, mz = 0, any = false;
+      for (const k of [4.6, 0, -4.6]) {
+        const px = R.x + fx * k, pz = R.z + fz * k, q = near(px, pz, level), d = q.s && q.d < 2.5 ? q.d + 1.25 : 0;
+        if (d <= .001) continue;
+        const L = Math.hypot(q.px - px, q.pz - pz) || 1, cx = (q.px - px) / L * d, cz = (q.pz - pz) / L * d;
+        mx += cx * .5; mz += cz * .5; turn += (cz * fx - cx * fz) * k / 21; any = true;
+        if (n.v && k * move > 0 && (cx * fx + cz * fz) * move < -.75 * d) n.v = clamp(n.v, -1, 1); // nose against the edge: crawl, so it can still pivot round
+      }
+      if (!any) break;
+      const L = Math.hypot(mx, mz), k = L > .4 ? .4 / L : 1; R.x += mx * k; R.z += mz * k; R.h = wrap(R.h + clamp(turn, -.03, .03)); touch = true;
     }
-    if (side) { R.x += mx; R.z += mz; R.h += clamp(turn, -.03, .03); window.C21scrape?.(n.v); if (!n.cool) n.hits++, n.cool = 1 }
+    const slack = R.y > 1 ? .95 : 1.7; let now = over(); // a long bus may swing its corners over a kerb a little, not over a flyover's wall
+    if (now > slack && now > was + .002) {
+      const q = near(ox + Math.sin(oh) * 4.6 * move, oz - Math.cos(oh) * 4.6 * move, level), g = q.s; R.x = ox; R.z = oz; R.h = oh;
+      if (g) {
+        const c = Math.sin(oh) * g.ux - Math.cos(oh) * g.uz, sg = Math.sign(c) || 1, to = Math.atan2(g.ux * sg, -g.uz * sg), m = Math.abs(c) * n.v * t; // along the road
+        R.h = wrap(oh + clamp(wrap(to - oh), -.025, .025)); R.x += Math.sin(to) * m; R.z -= Math.cos(to) * m; now = over();
+        if (now > slack && now > was + .002) R.x = ox, R.z = oz, R.h = oh, now = was, n.v = clamp(n.v, -1.5, 1.5);
+      }
+    }
+    R.over = now; const fx = Math.sin(R.h), fz = -Math.cos(R.h);
+    if (touch) { window.C21scrape?.(n.v); if (!n.cool) n.hits++, n.cool = 1 }
     // other vehicles
     const hitCar = (cx, cz, ch, len, wide) => {
       const a = Math.sin(ch), b = -Math.cos(ch);
       for (const k of [-4.2, -1.4, 1.4, 4.2]) { const dx = R.x + fx * k - cx, dz = R.z + fz * k - cz; if (Math.abs(dx * a + dz * b) < len / 2 + 1.1 && Math.abs(dz * a - dx * b) < wide / 2 + 1.15) return k }
       return 0 };
     const crash = k => { if (C21crash(w, n)) w.collisions++; w.flash = 1.3; w.warning = 'Collision'; if (k * move > 0) R.x = ox, R.z = oz, R.h = oh, n.v = n.acc = 0 };
-    for (const c of cars) if (c.g.visible && Math.hypot(c.x - R.x, c.z - R.z) < 14) { const k = hitCar(c.x, c.z, c.h, c.len, c.wide); if (k) crash(k), c.v = 0 }
-    if (near21) G.ho.forEach(({ g }, i) => { const m = w.cars[i]; if (g.visible && !m.hidden && Math.hypot(g.position.x - R.x, g.position.z - R.z) < 14) { const k = hitCar(g.position.x, g.position.z, -g.rotation.y, m.len, m.w); if (k) crash(k) } });
+    for (const c of cars) if (c.g.visible && Math.abs(c.y - R.y) < 2 && Math.hypot(c.x - R.x, c.z - R.z) < 14) { const k = hitCar(c.x, c.z, c.h, c.len, c.wide); if (k) crash(k), c.v = 0 }
+    if (near21) G.ho.forEach(({ g }, i) => { const m = w.cars[i]; if (g.visible && !m.hidden && Math.abs(g.position.y - R.y) < 2 && Math.hypot(g.position.x - R.x, g.position.z - R.z) < 14) { const k = hitCar(g.position.x, g.position.z, -g.rotation.y, m.len, m.w); if (k) crash(k) } });
     redLight(n, w, fx, fz);
     // which road, how high, and are we back on 21G?
     const q = near(R.x, R.z, level), sg = q.s;
-    R.y = s(R.y, sg?.kind && q.d < 0 ? sg.y0 + (sg.y1 - sg.y0) * q.t / sg.L : sg ? .06 : R.y, 14);
-    if (sg?.kind && q.d < 0) R.road = '21G route'; else if (sg && !sg.joint) R.road = sg.w.name || nameNear(R.x, R.z) || R.road;
+    if (sg && q.d < -1) R.good = [R.x, R.z, R.h, R.y], R.lost = 0;
+    else if ((!sg || q.d > 1.5) && R.good && (R.lost = (R.lost || 0) + t) > .6) { [R.x, R.z, R.h, R.y] = R.good; n.v = n.acc = 0; R.lost = 0 } // never stay off the road: back to where it was last on one
+    R.y = s(R.y, sg ? q.top + (sg.kind ? 0 : .06) : R.y, 14);
+    const rise = sg ? (sg.y1 - sg.y0) / sg.L * (sg.ux * fx + sg.uz * fz) : 0; R.tip = s(R.tip || 0, Math.atan(rise), 5);
+    if (sg?.kind && q.d < 0) R.road = '21G route'; else if (sg?.w && !sg.joint) R.road = sg.w.name || nameNear(R.x, R.z) || R.road;
     if (!R.rp || (R.tick = (R.tick || 0) + 1) % 4 === 0) {
       const p = R.rp = routePoint(R.x, R.z);
       if (p.d < 700) n.s = clamp(p.s, 0, G.stops.at(-1)[0]), n.x = p.d < 40 ? clamp(p.x, -6.6, 40) : 40, n.yaw = clamp(wrap(R.h - p.h), -.6, .6); // the old scenery follows along
@@ -689,7 +819,7 @@
   function ghost(n, t, w) {
     const p = R.rp, k = G.stops.findIndex(q => q[0] > p.s + 15), rel = wrap(R.h - p.h);
     if (k < 0 || p.s < 0) { w.time += t; w.flash = Math.max(0, w.flash - t); return }
-    const g = { ...n, s: p.s, x: p.d < 14 ? p.x : 60, yaw: clamp(rel, -.6, .6), v: Math.max(.5, n.v * Math.cos(rel)), next: k, hold: 0, guide: false, service: structuredClone(n.service) };
+    const g = { ...n, s: p.s, x: p.d < 14 && Math.abs(p.y - R.y) < 2 ? p.x : 60, yaw: clamp(rel, -.6, .6), v: Math.max(.5, n.v * Math.cos(rel)), next: k, hold: 0, guide: false, service: structuredClone(n.service) };
     const { collisions, reds, warning } = w, flash = Math.max(0, w.flash - t), marks = n.hits;
     R.ghosting = true; try { G.dd(g, {}, t, w) } finally { R.ghosting = false }
     Object.assign(w, { collisions, reds, warning, flash }); n.hits = marks;
@@ -698,7 +828,7 @@
   function redLight(n, w, fx, fz) {
     const x = R.x + fx * 5.5, z = R.z + fz * 5.5; R.redAt = R.redAt ?? -99; if (w.time < R.redAt) R.redAt = -99;
     let ahead = null, ad = 90;
-    for (let q = 0; q < 90; q += 30) for (const s of sigs.get(cellOf(x + fx * q, z + fz * q)) || []) {
+    if (R.y < 1.5) for (let q = 0; q < 90; q += 30) for (const s of sigs.get(cellOf(x + fx * q, z + fz * q)) || []) {
       const f = (s.x - x) * fx + (s.z - z) * fz, l = Math.abs((s.z - z) * fx - (s.x - x) * fz);
       if (Math.cos(s.h - R.h) > .7 && l < s.half + 2 && f > -.5 && f < ad) ahead = s, ad = f;
     }
@@ -713,7 +843,7 @@
       if (r.done) clearing = null, R.ready = true;
     }
     if (n !== n0) R.on = false;
-    if (R.on) g.position.set(R.x, R.y + .02, R.z), g.rotation.set(0, -R.h, 0, 'YXZ');
+    if (R.on) g.position.set(R.x, R.y + .02, R.z), g.rotation.set(R.tip || 0, -R.h, 0, 'YXZ');
     const now = performance.now(), dt = Math.min(.08, (now - (R.t || now)) / 1000); R.t = now;
     stream(); if (n === n0 && !document.querySelector('dialog[open]')) drive(dt); paintLamps(); pointer(now); drawMap(now);
   }
