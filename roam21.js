@@ -420,7 +420,7 @@
     const b = G.bus.position, a = Math.random() * PI2, q = 95 + Math.random() * 190, near21 = (tiles.get(cellOf(b.x + Math.cos(a) * q, b.z + Math.sin(a) * q, TILE)) || []).filter(s => !s.joint);
     if (!near21.length) return false;
     const s = near21[Math.random() * near21.length | 0]; if (Math.hypot(s.ax - b.x, s.az - b.z) < 85) return false;
-    Object.assign(c, { w: s.w, d: s.at + s.L / 2, dir: s.w.one || Math.random() < .5 ? 1 : -1, lane: Math.random() < .5 ? -1 : 1, v: 7, stuck: 0, idle: 0, free: 0, cruise: 8 + Math.random() * 6 });
+    Object.assign(c, { w: s.w, d: s.at + s.L / 2, dir: s.w.one || Math.random() < .5 ? 1 : -1, lane: Math.random() < .5 ? -1 : 1, v: 7, stuck: 0, idle: 0, err: 0, bend: 0, free: 0, cruise: 8 + Math.random() * 6 });
     place(c); if (cars.some(k => k !== c && k.g.visible && Math.hypot(k.x - c.tx, k.z - c.tz) < 11)) return false;
     c.x = c.tx; c.z = c.tz; c.h = c.th; return c.g.visible = true;
   }
@@ -460,16 +460,24 @@
         const f = (s.x - c.x) * fx + (s.z - c.z) * fz - lineAt(s, c.h) - 1 - c.len / 2, l = Math.abs((s.z - c.z) * fx - (s.x - c.x) * fz);
         if (l < 6 && f > -1.5 && f < gap && (ph === 'red' || f > c.v * 1.6)) gap = f, lead = 0, who = 3;
       }
-      const target = Math.min(c.cruise, Math.sqrt(lead * lead * (lead < 90 ? 1 : 0) + 5 * Math.max(0, gap - 2.2)), 4 + 9 * Math.max(0, Math.cos(wrap(c.th - c.h) * 1.6)));
+      const target = Math.min(c.cruise, Math.sqrt(lead * lead * (lead < 90 ? 1 : 0) + 5 * Math.max(0, gap - 2.2)), 3.2 + 11 * Math.max(0, Math.cos((c.err || 0) * 2.2)));
       c.brake = target < c.v - .3 || target < .3; c.v = clamp(target, c.v - 6 * dt, c.v + 2.2 * dt);
       c.stuck = c.v < .3 && who === 2 ? c.stuck + dt : 0; c.idle = c.v < .3 ? (c.idle || 0) + dt : 0; if (c.idle > 40 && far > 60) { c.g.visible = false; return } if (c.stuck > 5) c.free = 3; c.free -= dt; // break gridlock
-      c.d += c.v * dt * c.dir;
-      if ((c.dir > 0 ? c.d > c.w.L : c.d < 0) && !turnOff(c)) { c.g.visible = false; return }
-      if (c.w.gone.some(q => c.d > q[0] && c.d < q[1]) || Math.hypot(c.x - b.x, c.z - b.z) > 330) { c.g.visible = false; return }
+      // steer like a real vehicle: aim at a point further along the lane; the back wheels only ever roll forwards
+      const base = c.len * .28, look = 3 + c.len * .55 + c.v * .55; let rx = c.x - fx * base, rz = c.z - fz * base;
       place(c);
-      const k = 1 - Math.exp(-3.5 * dt), dx = c.tx - c.x, dz = c.tz - c.z, m = c.v * dt, L = Math.hypot(dx, dz) || 1, go = Math.min(L, m * 1.25 + (L > 6 ? 4 * dt : 0));
-      c.x += dx / L * go; c.z += dz / L * go; c.h += wrap((c.v > .5 && L > .3 ? Math.atan2(dx, -dz) : c.h) - c.h) * k;
-      if (L > 14) c.v = Math.max(c.v, 5);
+      for (let q = 0; q < 40 && Math.hypot(c.tx - rx, c.tz - rz) < look; q++) {
+        c.d += .5 * c.dir;
+        if ((c.dir > 0 ? c.d > c.w.L : c.d < 0) && !turnOff(c)) { c.g.visible = false; return }
+        place(c);
+      }
+      if (c.w.gone.some(q => c.d > q[0] && c.d < q[1]) || far > 330) { c.g.visible = false; return }
+      const D = Math.hypot(c.tx - rx, c.tz - rz) || 1, m = c.v * dt; c.err = wrap(Math.atan2(c.tx - rx, -(c.tz - rz)) - c.h);
+      if (Math.abs(c.err) > 2 && far > 45) { c.g.visible = false; return } // facing the wrong way: start again elsewhere
+      const tight = 1 / Math.max(3.4, c.len * .72), bend = clamp(2 * Math.sin(clamp(c.err, -1.57, 1.57)) / D, -tight, tight);
+      c.bend = (c.bend || 0) + (bend - (c.bend || 0)) * (1 - Math.exp(-6 * dt)); // the steering wheel takes a moment to turn
+      c.h = wrap(c.h + c.bend * m); rx += Math.sin(c.h) * m; rz -= Math.cos(c.h) * m;
+      c.x = rx + Math.sin(c.h) * base; c.z = rz - Math.cos(c.h) * base;
       c.g.position.set(c.x, .02, c.z); c.g.rotation.set(0, -c.h, 0); if (c.brakes) c.brakes.visible = c.brake; if (c.blink) c.blink.visible = false;
     });
   }
