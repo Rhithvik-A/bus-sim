@@ -64,3 +64,6 @@
 #start21 b{display:block;font-size:.85em;color:#ffb12c}
 #drive.stalled21 #start21{display:grid}
 @keyframes pulse21{to{box-shadow:0 0 0 10px #ff5a4d11}}
+
+/* no "Buy me a tea" or "Advertise With Us" anywhere */
+.support21,#advertise,#menuLinks21{display:none!important}

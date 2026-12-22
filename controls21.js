@@ -194,6 +194,41 @@
     if (on) scratchSrc.playbackRate.setTargetAtTime(.75 + Math.min(.6, C21.kerbV / 20), ac.currentTime, .1);
   }, 50);
 
+  // ---------- horn: loud two-tone air horn that sounds for as long as it is held ----------
+  let hornVoice = null;
+  function hornOn() {
+    const a = audio(); if (!a || muted() || hornVoice || document.getElementById('drive')?.hidden) return;
+    const t = a.currentTime;
+    const env = a.createGain(); env.gain.setValueAtTime(0, t); env.gain.linearRampToValueAtTime(1, t + .03);
+    const shape = a.createWaveShaper(), curve = new Float32Array(1024); // drive the tones into a brassy blare
+    for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; curve[i] = Math.tanh(2.6 * x) }
+    shape.curve = curve;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3400;
+    const comp = a.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 8;
+    const loud = a.createGain(); loud.gain.value = 1.8;
+    const oscs = [277, 280, 349, 352].map(f => { // two notes a major third apart, each slightly detuned for body
+      const o = a.createOscillator(), g = a.createGain(); o.type = 'sawtooth'; o.frequency.value = f; g.gain.value = .3;
+      o.connect(g).connect(shape); o.start(t); return o;
+    });
+    shape.connect(lp).connect(env).connect(comp).connect(loud).connect(a.destination);
+    hornVoice = { env, oscs };
+  }
+  C21.hornOn = () => !!hornVoice;
+  function hornOff() {
+    if (!hornVoice) return;
+    const { env, oscs } = hornVoice, t = ac.currentTime; hornVoice = null;
+    env.gain.cancelScheduledValues(t); env.gain.setTargetAtTime(0, t, .04);
+    oscs.forEach(o => o.stop(t + .3));
+  }
+  addEventListener('keydown', e => { if (e.key.toLowerCase() === 'h' && !e.repeat) hornOn() });
+  addEventListener('keyup', e => { if (e.key.toLowerCase() === 'h') hornOff() });
+  addEventListener('blur', hornOff);
+  document.addEventListener('visibilitychange', hornOff);
+  function hornButton(btn) {
+    btn.addEventListener('pointerdown', ev => { if (ev.button) return; try { btn.setPointerCapture(ev.pointerId) } catch {} hornOn() });
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(t, hornOff);
+  }
+
   // at most one counted collision (and one crash sound) every 5 s
   let lastCrash = -1e9;
   window.C21crash = (w, n) => {
@@ -319,10 +354,10 @@
     el.addEventListener('lostpointercapture', up); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
   }
 
-  // slider pedals: amount = how high on the pedal the finger is; anywhere above the bottom third is full
+  // slider pedals: amount follows the finger, from the bottom of the pedal (light) to the top (full)
   function pedalInput(el, name) {
     let r = null, last = -1;
-    const val = ev => clamp((1 - (ev.clientY - r.top) / r.height - .03) / .3, .12, 1); // bottom third ramps up, the rest is floored
+    const val = ev => clamp((1 - (ev.clientY - r.top) / r.height - .04) / .88, .06, 1); // straight line: bottom = barely, top = floored
     const upd = ev => {
       if (!(ev.buttons || ev.pointerType === 'touch')) return;
       if (ev.type === 'pointerdown' || !r) r = el.getBoundingClientRect();
@@ -380,6 +415,7 @@
     const startBtn = h('button', { id: 'start21', type: 'button', ariaLabel: 'Engine start' }, '<b>ENGINE</b>START');
     startBtn.addEventListener('pointerdown', ev => { ev.stopPropagation(); ev.preventDefault(); restart() });
     drive.append(wheel, clutch, gears, startBtn, h('div', { id: 'toast21', hidden: true }));
+    hornButton(document.getElementById('horn'));
     wheelInput(wheel); clutchInput(clutch); pedalInput(gas, 'gas'); pedalInput(brake, 'brake');
     paint();
   }
