@@ -767,11 +767,12 @@
     // the bus stays on the road: nose, middle and tail are pushed back over the kerb line, and a move that would still
     // leave the road becomes a slide along it. Kerbs never stop the bus, but nothing gets past them either
     const move = Math.sign(n.v), was = R.over ?? 9; let touch = false;
-    const over = () => { let m = -9; for (const k of [4.6, 0, -4.6]) { const q = near(R.x + Math.sin(R.h) * k, R.z - Math.cos(R.h) * k, level); m = Math.max(m, q.s ? q.d + 1.25 : 9) } return m };
+    const wall = R.y > 1, tyres = wall ? [5.2, 0, -5.2] : [3.2, 0, -3.3], side = wall ? 1.26 : 1.18; // on the ground only wheels meet the kerb; a flyover's wall stops the whole body
+    const over = () => { let m = -9; for (const k of tyres) { const q = near(R.x + Math.sin(R.h) * k, R.z - Math.cos(R.h) * k, level); m = Math.max(m, q.s ? q.d + side : 9) } return m };
     for (let pass = 0; pass < (Math.abs(n.v) > 6 ? 3 : 1); pass++) { // firmer at speed, gentle when manoeuvring
       const fx = Math.sin(R.h), fz = -Math.cos(R.h); let turn = 0, mx = 0, mz = 0, any = false;
-      for (const k of [4.6, 0, -4.6]) {
-        const px = R.x + fx * k, pz = R.z + fz * k, q = near(px, pz, level), d = q.s && q.d < 2.5 ? q.d + 1.25 : 0;
+      for (const k of tyres) {
+        const px = R.x + fx * k, pz = R.z + fz * k, q = near(px, pz, level), d = q.s && q.d < 2.5 ? q.d + side : 0;
         if (d <= .001) continue;
         const L = Math.hypot(q.px - px, q.pz - pz) || 1, cx = (q.px - px) / L * d, cz = (q.pz - pz) / L * d;
         mx += cx * .5; mz += cz * .5; turn += (cz * fx - cx * fz) * k / 21; any = true;
@@ -792,10 +793,7 @@
     R.over = now; const fx = Math.sin(R.h), fz = -Math.cos(R.h);
     if (touch) { window.C21scrape?.(n.v); if (!n.cool) n.hits++, n.cool = 1 }
     // other vehicles
-    const hitCar = (cx, cz, ch, len, wide) => {
-      const a = Math.sin(ch), b = -Math.cos(ch);
-      for (const k of [-4.2, -1.4, 1.4, 4.2]) { const dx = R.x + fx * k - cx, dz = R.z + fz * k - cz; if (Math.abs(dx * a + dz * b) < len / 2 + 1.1 && Math.abs(dz * a - dx * b) < wide / 2 + 1.15) return k }
-      return 0 };
+    const hitCar = (cx, cz, ch, len, wide) => C21touch(R.x, R.z, R.h, cx, cz, ch, len, wide) ? ((cx - R.x) * fx + (cz - R.z) * fz || 1) : 0; // > 0: it is in front
     const crash = k => { if (C21crash(w, n)) w.collisions++; w.flash = 1.3; w.warning = 'Collision'; if (k * move > 0) R.x = ox, R.z = oz, R.h = oh, n.v = n.acc = 0 };
     for (const c of cars) if (c.g.visible && Math.abs(c.y - R.y) < 2 && Math.hypot(c.x - R.x, c.z - R.z) < 14) { const k = hitCar(c.x, c.z, c.h, c.len, c.wide); if (k) crash(k), c.v = 0 }
     if (near21) G.ho.forEach(({ g }, i) => { const m = w.cars[i]; if (g.visible && !m.hidden && Math.abs(g.position.y - R.y) < 2 && Math.hypot(g.position.x - R.x, g.position.z - R.z) < 14) { const k = hitCar(g.position.x, g.position.z, -g.rotation.y, m.len, m.w); if (k) crash(k) } });
@@ -806,7 +804,7 @@
     else if ((!sg || q.d > 1.5) && R.good && (R.lost = (R.lost || 0) + t) > .6) { [R.x, R.z, R.h, R.y] = R.good; n.v = n.acc = 0; R.lost = 0 } // never stay off the road: back to where it was last on one
     R.y = s(R.y, sg ? q.top + (sg.kind ? 0 : .06) : R.y, 14);
     const rise = sg ? (sg.y1 - sg.y0) / sg.L * (sg.ux * fx + sg.uz * fz) : 0; R.tip = s(R.tip || 0, Math.atan(rise), 5);
-    if (sg?.kind && q.d < 0) R.road = '21G route'; else if (sg?.w && !sg.joint) R.road = sg.w.name || nameNear(R.x, R.z) || R.road;
+    if (sg?.kind && q.d < 0) R.road = 'Tambaram route'; else if (sg?.w && !sg.joint) R.road = sg.w.name || nameNear(R.x, R.z) || R.road;
     if (!R.rp || (R.tick = (R.tick || 0) + 1) % 4 === 0) {
       const p = R.rp = routePoint(R.x, R.z);
       if (p.d < 700) n.s = clamp(p.s, 0, G.stops.at(-1)[0]), n.x = p.d < 40 ? clamp(p.x, -6.6, 40) : 40, n.yaw = clamp(wrap(R.h - p.h), -.6, .6); // the old scenery follows along
@@ -855,7 +853,7 @@
     return b;
   }
   function hud(n, w) {
-    if (!R.on || (R.road === '21G route' && R.rp?.d < 9 && Math.abs(wrap(R.h - R.rp.h)) < 1)) return; // still driving 21G: keep its stop display
+    if (!R.on || (R.road === 'Tambaram route' && R.rp?.d < 9 && Math.abs(wrap(R.h - R.rp.h)) < 1)) return; // still driving 21G: keep its stop display
     const p = nextPlace(), k = v => v < 950 ? Math.round(v / 10) * 10 + ' m' : (v / 1000).toFixed(1) + ' km';
     G.wr('progress', 'CHENNAI  /  FREE ROAM'); G.wr('stop', R.road || 'Side road'); G.wr('distance', p ? p[0].name + '  ·  ' + k(p[1]) : '');
     const el = document.getElementById('signal'), on = R.sig && R.sigD < 90, c = on ? light(R.sig.ph) : ''; el.hidden = !on;
@@ -933,7 +931,15 @@
   function menu() {
     const d = document.getElementById('duties') || document.getElementById('start'), b = document.createElement('button');
     b.type = 'button'; b.id = 'freeride21'; b.innerHTML = '<b>Free ride</b> Start at Vadapalani Signal'; b.onclick = freeRide; d.after(b);
+    document.querySelectorAll('#advertise,.support21').forEach(e => e.remove());
   }
+
+  // do the bus and a vehicle really touch? Two turned rectangles, a hand's width smaller than drawn
+  window.C21touch = (x, z, h, cx, cz, ch, len, wide) => {
+    const dx = cx - x, dz = cz - z, A = [5.42, 1.22], B = [len / 2 - .05, wide / 2 - .05], c = Math.abs(Math.cos(ch - h)), s = Math.abs(Math.sin(ch - h));
+    const along = (a, f) => Math.abs(f ? dx * Math.sin(a) - dz * Math.cos(a) : dx * Math.cos(a) + dz * Math.sin(a));
+    return along(h, 1) < A[0] + B[0] * c + B[1] * s && along(h, 0) < A[1] + B[0] * s + B[1] * c && along(ch, 1) < B[0] + A[0] * c + A[1] * s && along(ch, 0) < B[1] + A[0] * s + A[1] * c;
+  };
 
   function init(g) {
     G = g; R.G = g; const t0 = performance.now();

@@ -115,3 +115,4 @@
 #freeride21 b{font-size:16px;margin-right:6px}
 @media (max-aspect-ratio:1/1){#freeride21{width:100%}}
 @media (orientation:landscape) and (max-height:525px){#freeride21{width:min(430px,58vw);min-height:40px;margin-top:6px}}
+@media (min-aspect-ratio:1/1){#drive.cab21 #speed{display:none}}
