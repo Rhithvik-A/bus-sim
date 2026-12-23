@@ -333,7 +333,7 @@
       const ux = s.ux * dir, uz = s.uz * dir, o = s.half + 1.2; return [s.ax + s.ux * t + uz * o, s.az + s.uz * t - ux * o, Math.atan2(ux, -uz)] };
     const free = (x, z) => near(x, z).d > .6;
     const around = (x, z, r) => { const out = new Set(); for (let a = -r; a <= r; a += CELL) for (let b = -r; b <= r; b += CELL) for (const i of grid.get(cellOf(x + a, z + b)) || []) if (!S[i].kind && !S[i].joint && !S[i].up) out.add(S[i]); return out };
-    R.places = D.places.map(([name, kind, x, z, ta]) => ({ name, kind, x: x / 10, z: z / 10, ta }));
+    R.places = D.places.filter(p => p[0] !== 'Surveillance cameras').map(([name, kind, x, z, ta]) => ({ name, kind, x: x / 10, z: z / 10, ta }));
     for (const p of R.places) {
       if (p.kind === 1) { // junction: a board on every approach
         const used = [];
@@ -581,7 +581,7 @@
       }
       for (const sd of [-1, 1]) {
         for (let t = 6 + r() * 14; t < L; t += (LOW ? 40 : 17) + r() * 22) {
-          const p = at(t, sd * (half + 1.3), .15), h = near(p[0], p[2]); if (h.d < .8) continue;
+          const p = at(t, sd * (half + 1.3), .15), h = near(p[0], p[2]); if (h.d < .8) continue; if (h.d > 1.85 || p[1] > .35) p[1] = -.2; // past the footpath, and beside a ramp, the ground is lower
           G.tree(green, p, 5.5 + r() * 4.5, false);
         }
         if (Math.floor((s.at || 0) / 40) % 2 === (sd > 0 ? 1 : 0)) {
@@ -741,10 +741,13 @@
     R.on = false; n.s = q.s; n.x = q.x; n.yaw = wrap(R.h - q.h);
     const k = G.stops.findIndex(p => p[0] > q.s - 10); n.next = k < 0 ? G.stops.length - 1 : k;
   }
-  function freeRide() { // new drive that begins on Arcot Road, just before Vadapalani Signal
-    const p = R.places.find(p => p.name === 'Vadapalani Signal'); let b = null, bd = 1e9;
-    for (const s of S) { if (s.kind || s.joint || s.up || s.w.link || s.half < 3.4) continue; const dx = p.x - s.ax, dz = p.z - s.az, d = Math.hypot(dx, dz), e = Math.abs(d - 85) + (/Arcot/.test(s.w.name) ? 0 : 200); if (d > 50 && (dx * s.ux + dz * s.uz) / d > .93 && e < bd) bd = e, b = s }
-    const o = b.w.one ? 0 : b.half / 2; R.pending = [b.ax + b.uz * o, b.az - b.ux * o, Math.atan2(b.ux, -b.uz)]; n0 = null;
+  function approach(name) { // a stretch of road leading to this junction, about 85 m before it
+    const p = R.places.find(p => p.name === name); let b = null, bd = 1e9;
+    for (const s of S) { if (s.kind || s.joint || s.up || s.w.link || s.half < 3.4) continue; const dx = p.x - s.ax, dz = p.z - s.az, d = Math.hypot(dx, dz), e = Math.abs(d - 85) + (name !== 'Vadapalani Signal' || /Arcot/.test(s.w.name) ? 0 : 200); if (d > 50 && (dx * s.ux + dz * s.uz) / d > .93 && e < bd) bd = e, b = s }
+    if (!b) return null; const o = b.w.one ? 0 : b.half / 2; return [b.ax + b.uz * o, b.az - b.ux * o, Math.atan2(b.ux, -b.uz)];
+  }
+  function freeRide() { // new drive that begins just before the junction chosen on the main screen
+    R.pending = approach(C21.s.from21) || approach('Vadapalani Signal'); n0 = null; C21trip.begin();
     document.getElementById('start').click();
   }
   function go(x, z, h, y = .06) { Object.assign(R, { on: true, x, z, h, y, since: 0, good: null, lost: 0, over: 9 }); if (n0) n0.v = 0 }
@@ -900,7 +903,7 @@
     c.setTransform(dpr * k, 0, 0, dpr * k, dpr * (W / 2 - x * k), dpr * (H / 2 - z * k)); c.lineJoin = c.lineCap = 'round';
     const span = Math.max(W, H) / 2 / k, far = span + 2200, wide = clamp(11 * k, big ? 1.2 : 2.4, 13); c.strokeStyle = '#6f859c'; c.lineWidth = wide / k;
     for (let i = Math.floor((x - far) / 2000); i <= (x + far) / 2000; i++) for (let j = Math.floor((z - far) / 2000); j <= (z + far) / 2000; j++) { const b = blocks.get(key(i, j)); if (b) c.stroke(b) }
-    c.strokeStyle = '#ffb12c'; c.lineWidth = Math.max(2.4, wide * .55) / k; c.stroke(line);
+    c.strokeStyle = '#ffb12c'; c.lineWidth = Math.max(2.4, wide * .55) / k; c.stroke(line); C21trip.draw(c, k);
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
     const used = [], free = (u, v, hw, hh) => !used.some(q => Math.abs(q[0] - u) < q[2] + hw && Math.abs(q[1] - v) < q[3] + hh), text = (t, u, v, col) => { c.lineWidth = 3; c.strokeStyle = '#0d1b2a'; c.strokeText(t, u, v); c.fillStyle = col; c.fillText(t, u, v) };
     used.push([W / 2 + (bus.x - x) * k, H / 2 + (bus.z - z) * k, 9, 9]);
@@ -929,8 +932,7 @@
   }
 
   function menu() {
-    const d = document.getElementById('duties') || document.getElementById('start'), b = document.createElement('button');
-    b.type = 'button'; b.id = 'freeride21'; b.innerHTML = '<b>Free ride</b> Start at Vadapalani Signal'; b.onclick = freeRide; d.after(b);
+    C21menu({ freeRide, starts: R.places.filter(p => p.kind === 1 && approach(p.name)).map(p => p.name) });
     document.querySelectorAll('#advertise,.support21').forEach(e => e.remove());
   }
 
@@ -947,5 +949,5 @@
     shade = { geo: new G.Plane(1, 1), mat: new G.Basic({ color: 0, transparent: true, opacity: .34, depthWrite: false }) }; shade.geo.rotateX(-Math.PI / 2);
     R.stats = { net: Math.round(t1 - t0), clear: Math.round(t2 - t1), ms: Math.round(performance.now() - t0), segs: S.length, mouths: R.mouths.length, signs: [...boards.values()].reduce((a, b) => a + b.length, 0) };
   }
-  Object.assign(R, { poles, taken, cars, live, near, routePoint, S, ways, drive, stream, tiles });
+  Object.assign(R, { light, approach, poles, taken, cars, live, near, routePoint, S, ways, drive, stream, tiles });
 })();

@@ -150,6 +150,7 @@
   }
   for (const ev of ['pointerdown', 'keydown']) addEventListener(ev, audio, { capture: true, passive: true }); // browsers only allow audio after a tap
 
+  Object.assign(C21, { audio, muted, save, noise: () => noise }); // for horns21.js, trips21.js and menu21.js
   function crashSound(power) {
     const a = audio(); if (!a || muted()) return;
     const t = a.currentTime, out = a.createGain(); out.gain.value = .35 + .65 * power; out.connect(a.destination);
